@@ -1,0 +1,103 @@
+# property-testing-sim
+
+Install:
+
+```
+composer require --dev rasuvaeff/property-testing-sim
+```
+
+Namespace `Rasuvaeff\PropertyTesting\Sim`. Helpers for a deterministic simulation inside a
+`Gen::rules()` machine (rasuvaeff/property-testing-core): virtual time, one-shot faults, lease and
+effect ledgers, trace, drain.
+
+## Rules
+
+- PHP 8.3+, requires `psr/clock` only.
+- Deterministic: every choice comes from the property's seed (rule order, rule parameters, `Gen::draw()`).
+  No wall clock, no `random_int()`, no `getenv()` inside the machine; pass modes through its constructor in the
+  `RuleSequence::run(factory: ...)` closure.
+- One `#[Rule]` per fault kind (`saveFails`, `saveReplyLost`, ...): readable shrunk counterexamples.
+- Decorators around your interfaces live in your tests and route each call through `Faults::around()`.
+- A fault fires once. `FailAfterWrite` performs the call, passes the result to `onLostReply`, then throws.
+- A lease is valid while `now < expiresAt`.
+- Check liveness only after `Drain` (faults disarmed, time moved past every backoff and lease).
+
+## API
+
+```php
+use Rasuvaeff\PropertyTesting\Sim\{Drain, EffectLedger, FaultMode, Faults, InjectedFault, Lease, LeaseLedger, SimClock, SimulationViolation, Trace};
+
+// SimClock implements Psr\Clock\ClockInterface
+$clock = new SimClock(startSeconds: 0);          // default 1_000_000_000; negative throws InvalidArgumentException
+$clock->advance(60);                              // negative throws
+$clock->now();                                    // DateTimeImmutable('@60')
+$clock->seconds();                                // 60
+$clock->advanceBefore(500, [300, 900]);           // returns 239: stays one second before the nearest deadline ahead
+
+// Faults
+$faults = new Faults();
+$faults->arm('save');                             // FaultMode::Fail: throw before running
+$faults->arm('claim', FaultMode::FailAfterWrite); // run, report, then throw
+$faults->arm('save', throw: fn(string $operation, FaultMode $mode): Throwable => new RuntimeException('deadlock'));
+$faults->isArmed('save');
+$result = $faults->around('claim', fn(): array => $inner->claim(), onLostReply: function (array $claimed): void {});
+$faults->fired();                                 // list<string> of operations that failed, in order
+$faults->disarm();
+// default exception: InjectedFault, public readonly string $operation, FaultMode $mode;
+// message "Injected save failure (fail)" / "(fail after write)"
+
+// LeaseLedger: workers' view, oldest first per holder
+$leases = new LeaseLedger();
+$preempted = $leases->grant('d0', 'w0', now: 0, ttl: 300);   // ?Lease of ANOTHER holder still valid at now; ttl < 1 throws
+$lease = $leases->take('w0');                    // ?Lease, oldest
+$lease?->isValidAt(300);                          // false: expired at expiresAt
+$leases->forget('w0');                            // crash: list<Lease> it held
+$leases->heldBy('w1');                            // list<Lease>
+$leases->deadlines();                             // list<int> expiries, for advanceBefore()
+$leases->isEmpty();
+// Lease: key, holder, grantedAt, expiresAt (readonly)
+
+// EffectLedger
+$received = new EffectLedger();
+$received->record('d0');
+$received->count('d0');                           // int
+$received->duplicates();                          // list of ids recorded more than once
+$received->missing(['d0', 'd1']);                 // ['d1']
+$received->all();                                 // array<id, count>
+
+// Trace + SimulationViolation
+$trace = new Trace();
+$trace->add('w0 claims [d0]');
+(string) $trace;                                  // "w0 claims [d0]"; count($trace); $trace->steps()
+throw new SimulationViolation('d0 stuck', $trace); // message "d0 stuck; trace: w0 claims [d0]"; ->steps
+
+// Drain
+$rounds = (new Drain(maxRounds: 12))->run(
+    settled: fn(): bool => $storage->pending() === [],
+    step: function (int $round): void { /* advance time, run workers */ },
+    trace: $trace,
+);                                                // throws SimulationViolation "The system did not settle within 12 rounds"
+```
+
+Machine skeleton:
+
+```php
+final class Machine
+{
+    public function __construct(private readonly bool $respectLease = false) { /* build SUT with SimClock, Faults */ }
+
+    #[Rule] public function work(int $worker): void { /* catch Throwable, $this->trace->add(...) */ }
+    #[Rule] public function saveFails(): void { $this->faults->arm('save'); }
+    #[Rule] public function advance(int $seconds): void {
+        $this->respectLease
+            ? $this->clock->advanceBefore($seconds, $this->leases->deadlines())
+            : $this->clock->advance($seconds);
+    }
+    #[Invariant] public function guarantee(): void { /* throw new SimulationViolation(..., $this->trace) */ }
+}
+
+// test
+$machine = null;
+$sequence->run(factory: static function () use (&$machine): Machine { return $machine = new Machine(); });
+$machine->drain();
+```

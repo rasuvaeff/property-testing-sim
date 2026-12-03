@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Rasuvaeff\PropertyTesting\Sim;
+
+use Closure;
+use InvalidArgumentException;
+
+/**
+ * One-shot fault injection for a decorator around a dependency.
+ *
+ * A rule arms a fault on a named operation; the next call of that operation
+ * through {@see self::around()} fails, and every later call succeeds again —
+ * the transient failure (a deadlock, a serialization failure, a dropped
+ * connection) that a retry would get past. The decorator itself stays in the
+ * consuming test suite, one method per interface method:
+ *
+ * ```php
+ * public function save(Message $message): void
+ * {
+ *     $this->faults->around('save', fn() => $this->inner->save($message));
+ * }
+ * ```
+ *
+ * @api
+ */
+final class Faults
+{
+    /** @var array<string, array{mode: FaultMode, throw: (Closure(string, FaultMode): \Throwable)|null}> */
+    private array $armed = [];
+
+    /** @var list<string> */
+    private array $fired = [];
+
+    /**
+     * Arms the next call of $operation. Arming an operation that is already
+     * armed replaces the earlier fault.
+     *
+     * @param (Closure(string, FaultMode): \Throwable)|null $throw builds the exception; null throws {@see InjectedFault}
+     */
+    public function arm(string $operation, FaultMode $mode = FaultMode::Fail, ?Closure $throw = null): void
+    {
+        if ($operation === '') {
+            throw new InvalidArgumentException('Operation must not be empty');
+        }
+
+        $this->armed[$operation] = ['mode' => $mode, 'throw' => $throw];
+    }
+
+    public function isArmed(string $operation): bool
+    {
+        return \array_key_exists($operation, $this->armed);
+    }
+
+    /**
+     * Clears every armed fault, for the fault-free part of a run (a drain).
+     */
+    public function disarm(): void
+    {
+        $this->armed = [];
+    }
+
+    /**
+     * Runs $call, or fails it if $operation is armed.
+     *
+     * With {@see FaultMode::FailAfterWrite}, $call runs and its result is
+     * passed to $onLostReply before the exception is thrown — the only place
+     * the simulation learns what the caller never will (the ids a lost claim
+     * took, for instance).
+     *
+     * @template T
+     *
+     * @param Closure(): T $call
+     * @param (Closure(T): void)|null $onLostReply
+     *
+     * @return T
+     */
+    public function around(string $operation, Closure $call, ?Closure $onLostReply = null): mixed
+    {
+        if (!\array_key_exists($operation, $this->armed)) {
+            return $call();
+        }
+
+        $fault = $this->armed[$operation];
+        unset($this->armed[$operation]);
+        $this->fired[] = $operation;
+
+        if ($fault['mode'] === FaultMode::FailAfterWrite) {
+            $result = $call();
+
+            if ($onLostReply instanceof \Closure) {
+                $onLostReply($result);
+            }
+        }
+
+        throw $fault['throw'] !== null
+            ? ($fault['throw'])($operation, $fault['mode'])
+            : new InjectedFault($operation, $fault['mode']);
+    }
+
+    /**
+     * Operations whose fault has fired, in order.
+     *
+     * @return list<string>
+     */
+    public function fired(): array
+    {
+        return $this->fired;
+    }
+}

@@ -1,0 +1,212 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Rasuvaeff\PropertyTesting\Sim\Tests;
+
+use Rasuvaeff\PropertyTesting\ArbitraryInterface;
+use Rasuvaeff\PropertyTesting\Gen;
+use Rasuvaeff\PropertyTesting\Property;
+use Rasuvaeff\PropertyTesting\Sim\FaultMode;
+use Rasuvaeff\PropertyTesting\Sim\Faults;
+use Rasuvaeff\PropertyTesting\Sim\InjectedFault;
+use Testo\Assert;
+use Testo\Codecov\Covers;
+use Testo\Expect;
+use Testo\Test;
+
+#[Test]
+#[Covers(Faults::class)]
+#[Covers(InjectedFault::class)]
+final class FaultsTest
+{
+    public function anUnarmedCallPassesThrough(): void
+    {
+        $faults = new Faults();
+
+        Assert::same($faults->around('save', static fn(): int => 42), 42);
+        Assert::same($faults->fired(), []);
+        Assert::false($faults->isArmed('save'));
+    }
+
+    public function anArmedCallFailsWithoutRunning(): void
+    {
+        $faults = new Faults();
+        $faults->arm('save');
+        Assert::true($faults->isArmed('save'));
+        $ran = false;
+
+        try {
+            $faults->around('save', static function () use (&$ran): void {
+                $ran = true;
+            });
+            Assert::fail('expected an InjectedFault');
+        } catch (InjectedFault $e) {
+            Assert::same($e->operation, 'save');
+            Assert::same($e->mode, FaultMode::Fail);
+            Assert::same($e->getMessage(), 'Injected save failure (fail)');
+        }
+
+        Assert::false($ran);
+        Assert::same($faults->fired(), ['save']);
+        Assert::false($faults->isArmed('save'));
+    }
+
+    public function aFaultIsOneShot(): void
+    {
+        $faults = new Faults();
+        $faults->arm('save');
+
+        try {
+            $faults->around('save', static fn(): null => null);
+        } catch (InjectedFault) {
+        }
+
+        Assert::same($faults->around('save', static fn(): string => 'ok'), 'ok');
+    }
+
+    public function aFaultOnlyHitsItsOwnOperation(): void
+    {
+        $faults = new Faults();
+        $faults->arm('save');
+
+        Assert::same($faults->around('claim', static fn(): string => 'claimed'), 'claimed');
+        Assert::true($faults->isArmed('save'));
+    }
+
+    public function failAfterWriteRunsTheCallAndReportsTheLostReply(): void
+    {
+        $faults = new Faults();
+        $faults->arm('claim', FaultMode::FailAfterWrite);
+        $written = false;
+        $lost = null;
+
+        try {
+            $faults->around(
+                'claim',
+                static function () use (&$written): array {
+                    $written = true;
+
+                    return ['m1', 'm2'];
+                },
+                static function (array $result) use (&$lost): void {
+                    $lost = $result;
+                },
+            );
+            Assert::fail('expected an InjectedFault');
+        } catch (InjectedFault $e) {
+            Assert::same($e->mode, FaultMode::FailAfterWrite);
+            Assert::same($e->getMessage(), 'Injected claim failure (fail after write)');
+        }
+
+        Assert::true($written);
+        Assert::same($lost, ['m1', 'm2']);
+    }
+
+    public function failAfterWriteWithoutAListenerStillThrows(): void
+    {
+        $faults = new Faults();
+        $faults->arm('save', FaultMode::FailAfterWrite);
+        $written = false;
+
+        try {
+            $faults->around('save', static function () use (&$written): void {
+                $written = true;
+            });
+            Assert::fail('expected an InjectedFault');
+        } catch (InjectedFault) {
+        }
+
+        Assert::true($written);
+    }
+
+    public function aFactoryChoosesTheException(): void
+    {
+        $faults = new Faults();
+        $faults->arm(
+            'save',
+            throw: static fn(string $operation, FaultMode $mode): \Throwable => new \LogicException($operation . '/' . $mode->value),
+        );
+
+        Expect::exception(\LogicException::class)->withMessage('save/fail');
+
+        $faults->around('save', static fn(): null => null);
+    }
+
+    public function rearmingReplacesTheEarlierFault(): void
+    {
+        $faults = new Faults();
+        $faults->arm('save');
+        $faults->arm('save', FaultMode::FailAfterWrite);
+        $ran = false;
+
+        try {
+            $faults->around('save', static function () use (&$ran): void {
+                $ran = true;
+            });
+        } catch (InjectedFault) {
+        }
+
+        Assert::true($ran);
+        Assert::same($faults->fired(), ['save']);
+    }
+
+    public function disarmClearsEveryFault(): void
+    {
+        $faults = new Faults();
+        $faults->arm('save');
+        $faults->arm('claim');
+        $faults->disarm();
+
+        Assert::false($faults->isArmed('save'));
+        Assert::false($faults->isArmed('claim'));
+        Assert::same($faults->around('save', static fn(): int => 1), 1);
+    }
+
+    public function refusesAnEmptyOperation(): void
+    {
+        Expect::exception(\InvalidArgumentException::class)->withMessage('Operation must not be empty');
+
+        (new Faults())->arm('');
+    }
+
+    /**
+     * However calls and arms interleave, each arm makes exactly one later
+     * call of its operation fail, and the fired log lists exactly those.
+     *
+     * @param list<array{0: bool, 1: string}> $script true = arm, false = call
+     */
+    #[Property(runs: 300)]
+    public function everyArmFailsExactlyOneCall(array $script): void
+    {
+        $faults = new Faults();
+        $expected = [];
+        $armed = ['a' => false, 'b' => false];
+
+        foreach ($script as [$arm, $operation]) {
+            if ($arm) {
+                $faults->arm($operation);
+                $armed[$operation] = true;
+
+                continue;
+            }
+
+            try {
+                $faults->around($operation, static fn(): null => null);
+                Assert::false($armed[$operation]);
+            } catch (InjectedFault) {
+                Assert::true($armed[$operation]);
+                $armed[$operation] = false;
+                $expected[] = $operation;
+            }
+        }
+
+        Assert::same($faults->fired(), $expected);
+    }
+
+    /** @return array<string, ArbitraryInterface> */
+    public static function everyArmFailsExactlyOneCallGenerators(): array
+    {
+        return ['script' => Gen::arrayOf(Gen::tuple(Gen::bool(), Gen::elements(['a', 'b'])), maxSize: 30)];
+    }
+}

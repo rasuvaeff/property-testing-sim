@@ -1,0 +1,262 @@
+# rasuvaeff/property-testing-sim
+
+[![Latest Stable Version](https://poser.pugx.org/rasuvaeff/property-testing-sim/v)](https://packagist.org/packages/rasuvaeff/property-testing-sim)
+[![Total Downloads](https://poser.pugx.org/rasuvaeff/property-testing-sim/downloads)](https://packagist.org/packages/rasuvaeff/property-testing-sim)
+[![Build](https://github.com/rasuvaeff/property-testing-sim/actions/workflows/build.yml/badge.svg)](https://github.com/rasuvaeff/property-testing-sim/actions/workflows/build.yml)
+[![Static analysis](https://github.com/rasuvaeff/property-testing-sim/actions/workflows/static-analysis.yml/badge.svg)](https://github.com/rasuvaeff/property-testing-sim/actions/workflows/static-analysis.yml)
+[![Psalm level](https://img.shields.io/badge/psalm-level_1-blue.svg)](https://github.com/rasuvaeff/property-testing-sim/actions/workflows/static-analysis.yml)
+[![PHP](https://img.shields.io/packagist/dependency-v/rasuvaeff/property-testing-sim/php)](https://packagist.org/packages/rasuvaeff/property-testing-sim)
+[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE.md)
+
+[English version](README.md)
+
+Помощники для детерминированной симуляции в property-тестах: виртуальное время, разовые сбои, ledger lease для воркеров с работой «в полёте», счётчик эффектов и trace, с которым сжатый контрпример читается как история.
+
+> Работаете с AI-ассистентом? [llms.txt](llms.txt) — компактный справочник по API, его можно дать модели.
+
+## Зачем
+
+Model-based property-тест (`Gen::rules()` из [rasuvaeff/property-testing-core](https://github.com/rasuvaeff/property-testing-core)) прогоняет систему через случайные последовательности шагов. *Симуляция* добавляет то, из чего состоит инцидент в проде — запись, упавшую один раз; воркер, не уложившийся в lease; воркер, умерший с работой на руках, — и проверяет гарантии после каждого шага. Всё управляется seed'ом, поэтому упавший прогон воспроизводится и сжимается как любое другое свойство.
+
+Подход взят из VOPR TigerBeetle и уменьшен до возможностей PHP-тестов: один процесс, шаги чередуются на границах, которые выбирает тест. В пакете — то, что нужно любой такой симуляции; машина, её правила и декораторы вокруг ваших интерфейсов остаются в ваших тестах.
+
+Два пилота нашли с ним реальные дефекты:
+
+| Пакет | Находка | Сжато до |
+|---|---|---|
+| `rasuvaeff/yii3-outbox` | Разовый сбой записи итога сообщения оставляет его в `Processing` навсегда | 4 шагов |
+| `rasuvaeff/yii3-webhooks` | При overrun lease устаревший воркер снимает свежий lease другого, а устаревшая копия откатывает счётчик попыток | 8–9 шагов |
+
+## Требования
+
+- PHP 8.3+
+- `psr/clock` ^1.0
+- Для самих property-тестов: `rasuvaeff/property-testing-core` (напрямую или через `rasuvaeff/property-testing-testo` / `-phpunit`)
+
+## Установка
+
+```bash
+composer require --dev rasuvaeff/property-testing-sim
+```
+
+## Использование
+
+Симуляция — это rule-машина. Помощники ниже — её части.
+
+```php
+use Rasuvaeff\PropertyTesting\Sim\Faults;
+use Rasuvaeff\PropertyTesting\Sim\FaultMode;
+use Rasuvaeff\PropertyTesting\Sim\SimClock;
+use Rasuvaeff\PropertyTesting\Sim\SimulationViolation;
+use Rasuvaeff\PropertyTesting\Sim\Trace;
+use Rasuvaeff\PropertyTesting\StateMachine\Invariant;
+use Rasuvaeff\PropertyTesting\StateMachine\Rule;
+
+final class OutboxMachine
+{
+    private SimClock $clock;
+    private Faults $faults;
+    private Trace $trace;
+    private FaultyStorage $storage;   // ваш декоратор, см. «Faults»
+    private Processor $worker;        // тестируемый код
+
+    public function __construct()
+    {
+        $this->clock = new SimClock();
+        $this->faults = new Faults();
+        $this->trace = new Trace();
+        $this->storage = new FaultyStorage(new InMemoryStorage(), $this->faults);
+        $this->worker = new Processor($this->storage, new Publisher(), $this->clock);
+    }
+
+    #[Rule]
+    public function work(): void
+    {
+        try {
+            $this->worker->process();
+            $this->trace->add('worker ok');
+        } catch (\Throwable $e) {
+            $this->trace->add('worker threw: ' . $e->getMessage());
+        }
+    }
+
+    #[Rule]
+    public function saveFails(): void
+    {
+        $this->faults->arm('save');
+    }
+
+    #[Rule]
+    public function saveReplyLost(): void
+    {
+        $this->faults->arm('save', FaultMode::FailAfterWrite);
+    }
+
+    #[Invariant]
+    public function nothingIsLeftProcessing(): void
+    {
+        foreach ($this->storage->processing() as $message) {
+            throw new SimulationViolation($message->id . ' stays Processing', $this->trace);
+        }
+    }
+}
+
+// В тесте:
+#[Property(runs: 300)]
+public function theOutboxSurvivesOneShotFaults(RuleSequence $sequence): void
+{
+    $sequence->run(factory: static fn(): OutboxMachine => new OutboxMachine());
+}
+
+public static function theOutboxSurvivesOneShotFaultsGenerators(): array
+{
+    return ['sequence' => Gen::rules(OutboxMachine::class, maxLength: 40)];
+}
+```
+
+Каждому виду сбоя — своё правило. Правило с параметром для `Gen::swarm()` — один вариант, а однострочные правила сжимаются в читаемые контрпримеры.
+
+### SimClock
+
+Часы PSR-20, которые двигаются только по команде правила. Отдайте один экземпляр всем компонентам.
+
+```php
+$clock = new SimClock(startSeconds: 0);
+$clock->advance(60);
+$clock->now();                                    // DateTimeImmutable на 60 с
+$moved = $clock->advanceBefore(500, [300, 900]);  // 239: останавливается за секунду до 300
+```
+
+`advanceBefore()` держит прогон внутри допущения — «lease переживает самую медленную попытку», — а не в обход него: передайте сроки всех lease в полёте (`LeaseLedger::deadlines()`).
+
+### Faults
+
+Разовые сбои. Ваш декоратор проводит каждый вызов через `around()`; правило взводит следующий вызов операции.
+
+```php
+final class FaultyStorage implements StorageInterface
+{
+    public function __construct(private StorageInterface $inner, private Faults $faults) {}
+
+    public function save(Message $message): void
+    {
+        $this->faults->around('save', fn() => $this->inner->save($message));
+    }
+
+    public function claim(int $limit): array
+    {
+        return $this->faults->around(
+            'claim',
+            fn(): array => $this->inner->claim($limit),
+            onLostReply: function (array $claimed): void { /* строки, которых вызывающий не увидит */ },
+        );
+    }
+}
+
+$faults->arm('save');                                   // следующий save() бросает до записи
+$faults->arm('save', FaultMode::FailAfterWrite);        // следующий save() пишет, потом бросает
+$faults->arm('save', throw: fn(string $op, FaultMode $m) => new DeadlockException());
+$faults->fired();                                       // ['save', ...] по порядку
+$faults->disarm();                                      // для дренажа без сбоев
+```
+
+Сбой срабатывает один раз и исчезает: следующие вызовы проходят, как deadlock или ошибка сериализации, которую переживает повтор. Без фабрики исключение — `InjectedFault` (`->operation`, `->mode`).
+
+### LeaseLedger
+
+Сторона воркеров в протоколе lease: что каждый считает своим, от старого к новому. Держите рядом с настоящим хранилищем и сравнивайте.
+
+```php
+$leases = new LeaseLedger();
+$preempted = $leases->grant('d0', 'w1', now: $clock->seconds(), ttl: 300);
+if ($preempted !== null) {
+    // хранилище отдало d0 воркеру w1, пока $preempted->holder держал действующий lease
+}
+
+$lease = $leases->take('w0');     // w0 завершает самую старую доставку
+$lease?->isValidAt($clock->seconds()) === false;   // ...после истечения lease: overrun
+$leases->forget('w0');            // w0 упал
+$leases->deadlines();             // для SimClock::advanceBefore()
+```
+
+### EffectLedger
+
+Считает внешний эффект по id — POST, который принял получатель, сообщение, которое получил потребитель, — чтобы гарантии проверялись по тому, что произошло, а не по тому, что говорит хранилище.
+
+```php
+$received = new EffectLedger();
+$received->record('d0');
+$received->count('d0');            // 1
+$received->duplicates();           // id, сработавшие больше одного раза
+$received->missing(['d0', 'd1']);  // ['d1']
+```
+
+### Trace и SimulationViolation
+
+```php
+$trace = new Trace();
+$trace->add('w0 claims [d0]');
+$trace->add('+300s');
+throw new SimulationViolation('d0 delivered twice', $trace);
+// "d0 delivered twice; trace: w0 claims [d0] | +300s"; ->steps — список
+```
+
+### Drain
+
+Живучесть нельзя проверить после произвольного префикса шагов; можно — когда сбои прекратились и время прошло все backoff.
+
+```php
+$faults->disarm();
+(new Drain(maxRounds: 12))->run(
+    settled: fn(): bool => $storage->pending() === [],
+    step: function (int $round) use ($clock, $worker): void {
+        $clock->advance(61);
+        $worker->process();
+    },
+    trace: $trace,
+);   // бросает SimulationViolation, если система так и не устоялась
+```
+
+### Публичный API
+
+| Класс | Описание |
+|---|---|
+| `SimClock` | Виртуальные часы PSR-20: `now()`, `seconds()`, `advance()`, `advanceBefore()` |
+| `Faults` | Разовые сбои: `arm()`, `around()`, `isArmed()`, `fired()`, `disarm()` |
+| `FaultMode` | `Fail` (бросить до вызова) или `FailAfterWrite` (выполнить, потом бросить) |
+| `InjectedFault` | Исключение взведённого сбоя по умолчанию: `operation`, `mode` |
+| `LeaseLedger` | Lease, которые считает своими каждый воркер: `grant()` (возвращает перехваченный lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |
+| `Lease` | `key`, `holder`, `grantedAt`, `expiresAt`, `isValidAt()` |
+| `EffectLedger` | Счётчик эффектов по id: `record()`, `count()`, `duplicates()`, `missing()`, `all()` |
+| `Trace` | Шаги по порядку; `Countable`, `Stringable` |
+| `SimulationViolation` | Инвариант нарушен; в сообщении trace, в `steps` — список |
+| `Drain` | `run(settled, step, trace)` до устойчивого состояния, иначе нарушение живучести |
+
+## Правила честной симуляции
+
+- **Детерминизм.** Любой выбор идёт от seed'а: порядок правил, их параметры, `Gen::draw()`. Никаких `random_int()`, системных часов и `new DateTimeImmutable()` без аргумента. Режимы («соблюдать lease», «допустить известную находку») передаются через конструктор машины в фабрике `RuleSequence::run()`, а не статическими флагами.
+- **Решите, что считается находкой, до первого прогона.** Поведение, описанное контрактом (дубли at-least-once, строки, которые *лежащее* хранилище не может освободить), находкой не является.
+- **Сначала внутри допущения, потом в обход.** Пилот webhooks был чист, пока lease соблюдались, и нашёл оба дефекта, как только воркер смог не уложиться.
+- **Декораторы — по интерфейсу.** Типизированный декоратор держит статический анализ честным; пакет намеренно не даёт reflection-прокси.
+- PHP выполняет одно действие за раз: шаги чередуются только там, где их разделили ваши правила. Гонки базы данных (snapshot isolation, ожидание блокировок) остаются задачей интеграционных тестов.
+
+## Безопасность
+
+Код только для тестов: он вносит сбои и двигает время для объектов, которые вы создали в тесте. Сеть, файловую систему и глобальное состояние не трогает.
+
+## Примеры
+
+См. [examples/](examples/README.md). Все скрипты работают без сервера.
+
+## Разработка
+
+```bash
+make build           # validate, normalize, require-checker, cs, psalm, тесты
+make test            # unit-набор
+make mutation        # Infection с pcov
+make release-check   # build, rector, BC check, mutation
+```
+
+## Лицензия
+
+BSD-3-Clause. См. [LICENSE.md](LICENSE.md).
