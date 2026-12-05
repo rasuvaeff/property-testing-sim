@@ -66,14 +66,15 @@ $received->missing(['d0', 'd1']);                 // ['d1']
 $received->all();                                 // array<id, count>
 
 // InFlight: calls caught between steps (Fiber)
-InFlight::pause();                                // in the code under test; no-op outside a simulation
+InFlight::pause();                                // in the code under test; no-op outside a Fiber; never inside your own Fiber
 $inFlight = new InFlight();
 $done = $inFlight->start('k1', fn() => $sut->handle($req), now: $clock->seconds(), label: '#1 k1', owner: 'w0');
                                                   // Completion if it never paused, null if now in flight
 $done = $inFlight->finish($n);                    // ?Completion: n-th call (modulo) resumes; null if it paused again
 $done->value; $done->error; $done->failed(); $done->call->awaited;
 $inFlight->timeOut($n, now: $t, after: 10);       // ?InFlightCall: caller stops waiting (n-th awaited), worker goes on
-$inFlight->crash($n);                             // InFlightCall dropped, never finishes; LogicException if empty
+$inFlight->crash($n);                             // InFlightCall dropped, never finishes, runs no finally; LogicException if empty
+                                                  // selectors are taken modulo the count, negatives from the end
 $inFlight->crashOwner('w0');                      // list<InFlightCall>
 $inFlight->awaits('k1'); $inFlight->hasAwaited(); $inFlight->calls(); $inFlight->count(); $inFlight->isEmpty();
 $inFlight->deadlines(60);                         // startedAt + ttl, for SimClock::advanceBefore()
@@ -81,9 +82,10 @@ $inFlight->deadlines(60);                         // startedAt + ttl, for SimClo
 // RetryingClient: resends under one key until a final answer
 $client = new RetryingClient($trace);
 $client->wants('k1', $inFlight);                  // no final answer and not waiting for a call in flight
-$client->receive($done, final: $status < 300, answer: $body); // bool accepted; unawaited/non-final ignored;
+$client->receive($done, final: $status < 300, answer: $body); // answer required; bool accepted; unawaited/non-final ignored;
                                                   // a different final answer for the key throws SimulationViolation
-$client->isAnswered('k1'); $client->answers(); $client->unanswered(['k1', 'k2']);
+$client->isAnswered('k1'); $client->unanswered(['k1', 'k2']);
+$client->answers();                               // list<array{key, answer}> in accept order
 
 // Trace + SimulationViolation
 $trace = new Trace();

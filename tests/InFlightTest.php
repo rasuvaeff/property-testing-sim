@@ -154,6 +154,37 @@ final class InFlightTest
         Assert::true($inFlight->isEmpty());
     }
 
+    public function aCrashRunsNoFinallyBlock(): void
+    {
+        $inFlight = new InFlight();
+        $cleaned = [];
+
+        foreach (['a', 'b'] as $key) {
+            $inFlight->start($key, static function () use ($key, &$cleaned): void {
+                try {
+                    InFlight::pause();
+                } finally {
+                    $cleaned[] = $key;
+                }
+            }, now: 0, owner: 'w0');
+        }
+
+        $inFlight->crash(0);
+        $inFlight->crashOwner('w0');
+        gc_collect_cycles();
+
+        Assert::same($cleaned, []);
+    }
+
+    public function negativeSelectorsCountFromTheEnd(): void
+    {
+        $inFlight = $this->three();
+
+        Assert::same($inFlight->timeOut(-1, now: 99, after: 0)?->key, 'c');
+        Assert::same($inFlight->crash(-1)->key, 'c');
+        Assert::same($inFlight->finish(-2)?->call->key, 'a');
+    }
+
     public function anOwnerCrashDropsEveryCallItRuns(): void
     {
         $inFlight = $this->three();

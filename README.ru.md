@@ -199,22 +199,28 @@ $received->missing(['d0', 'd1']);  // ['d1']
 // внутри фейкового обработчика или маппера:
 InFlight::pause();
 
-// в машине:
-$inFlight = new InFlight();
-$provider = new RetryingClient($trace);
+// в машине: $this->inFlight = new InFlight(); $this->provider = new RetryingClient($this->trace);
 
-if ($provider->wants('evt_1', $inFlight)) {             // нет финального ответа и не ждёт уже
-    $done = $inFlight->start('evt_1', fn() => $processor->process($input), now: $clock->seconds(), label: '#1 evt_1', owner: 'w0');
-    // $done — Completion, если вызов не остановился, null — если он «в полёте»
+private function answer(?Completion $done): void {
+    if ($done === null) {
+        return;                                          // всё ещё «в полёте» (остановился снова)
+    }
+    $status = $done->failed() ? 503 : 204;
+    $this->provider->receive($done, final: $status === 204, answer: (string) $status); // ответ, которого никто не ждёт, не считается
 }
 
-$done = $inFlight->finish($n);                           // n-й вызов (по модулю) доходит до конца
-$provider->receive($done, final: $status === 204);       // ответ, которого никто не ждёт, не считается
-$inFlight->timeOut($n, now: $clock->seconds(), after: 10); // вызывающий перестаёт ждать; воркер продолжает
-$inFlight->crash($n);                                    // воркер умер, вызов не закончится никогда
-$inFlight->crashOwner('w0');                             // ...вместе со всем, что он выполнял
-$clock->advanceBefore($seconds, $inFlight->deadlines(60)); // каждый вызов короче lease
-$provider->unanswered(['evt_1', 'evt_2']);               // для Drain
+#[Rule] public function deliver(): void {
+    if ($this->provider->wants('evt_1', $this->inFlight)) { // нет финального ответа и не ждёт уже
+        // Completion, если вызов не остановился, null — если он теперь «в полёте»
+        $this->answer($this->inFlight->start('evt_1', fn() => $this->processor->process($this->input), now: $this->clock->seconds(), label: '#1 evt_1', owner: 'w0'));
+    }
+}
+#[Rule] #[Precondition('hasInFlight')] public function finish(int $n): void { $this->answer($this->inFlight->finish($n)); }
+#[Rule] public function timeOut(int $n): void { $this->inFlight->timeOut($n, now: $this->clock->seconds(), after: 10); } // воркер продолжает
+#[Rule] #[Precondition('hasInFlight')] public function crash(int $n): void { $this->inFlight->crash($n); } // не закончится и не выполнит `finally`
+// $inFlight->crashOwner('w0') снимает всё, что выполнял один воркер
+// $clock->advanceBefore($seconds, $inFlight->deadlines(60)) держит каждый вызов короче lease
+// $this->provider->unanswered(['evt_1', 'evt_2']) для Drain
 ```
 
 `RetryingClient::receive()` бросает `SimulationViolation`, когда второй финальный ответ по одному ключу отличается от первого: клиент действовал бы по обоим. Пилоты payments и идемпотентности нашли свои баги именно этой парой: провайдер, который останавливается на первом 2xx, и клиент, повторяющий платёж под одним ключом.

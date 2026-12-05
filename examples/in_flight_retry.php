@@ -54,5 +54,5 @@ foreach ([$retry, $late] as $done) {
     }
 }
 
-echo 'Client holds: ' . json_encode($client->answers()) . "\n";
+echo 'Client holds: ' . json_encode(array_column($client->answers(), "answer", "key")) . "\n";
 echo 'Charged twice: ' . json_encode($charged->duplicates()) . "\n";

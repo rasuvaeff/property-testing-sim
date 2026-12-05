@@ -17,7 +17,11 @@ namespace Rasuvaeff\PropertyTesting\Sim;
  */
 final class RetryingClient
 {
-    /** @var array<non-empty-string, string> key => the final answer it accepted */
+    /**
+     * Each entry keeps its key: PHP turns a numeric-string array key such as '7' into an int.
+     *
+     * @var array<array-key, array{key: non-empty-string, answer: string}>
+     */
     private array $answers = [];
 
     public function __construct(private readonly Trace $trace) {}
@@ -30,16 +34,18 @@ final class RetryingClient
      */
     public function wants(string $key, InFlight $inFlight): bool
     {
-        return !isset($this->answers[$key]) && !$inFlight->awaits($key);
+        return !$this->isAnswered($key) && !$inFlight->awaits($key);
     }
 
     /**
      * The reply to $completion reached the client. Returns true when it
-     * accepted it as the final answer for the key.
+     * accepted it as the final answer for the key. $answer is what the client
+     * acts on (a response body, a charge id): two final replies for one key
+     * must carry the same one.
      *
      * @throws SimulationViolation when a final answer differs from the one already accepted
      */
-    public function receive(Completion $completion, bool $final, string $answer = ''): bool
+    public function receive(Completion $completion, bool $final, string $answer): bool
     {
         $key = $completion->call->key;
 
@@ -47,14 +53,16 @@ final class RetryingClient
             return false;
         }
 
-        if (isset($this->answers[$key]) && $this->answers[$key] !== $answer) {
+        $previous = $this->answers[$key]['answer'] ?? null;
+
+        if ($previous !== null && $previous !== $answer) {
             throw new SimulationViolation(
-                \sprintf('Client %s got "%s" after "%s"', $key, $answer, $this->answers[$key]),
+                \sprintf('Client %s got "%s" after "%s"', $key, $answer, $previous),
                 $this->trace,
             );
         }
 
-        $this->answers[$key] = $answer;
+        $this->answers[$key] = ['key' => $key, 'answer' => $answer];
 
         return true;
     }
@@ -68,11 +76,11 @@ final class RetryingClient
     }
 
     /**
-     * @return array<non-empty-string, string>
+     * @return list<array{key: non-empty-string, answer: string}> in the order they were accepted
      */
     public function answers(): array
     {
-        return $this->answers;
+        return array_values($this->answers);
     }
 
     /**
@@ -82,6 +90,6 @@ final class RetryingClient
      */
     public function unanswered(array $keys): array
     {
-        return array_values(array_filter($keys, fn(string $key): bool => !isset($this->answers[$key])));
+        return array_values(array_filter($keys, fn(string $key): bool => !$this->isAnswered($key)));
     }
 }

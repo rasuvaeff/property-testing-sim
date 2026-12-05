@@ -26,9 +26,22 @@ final class InFlight
     private array $entries = [];
 
     /**
+     * Fibers of crashed calls, kept so PHP never unwinds them: destroying a
+     * suspended Fiber runs its pending `finally` blocks, and a worker killed
+     * mid-request runs no cleanup.
+     *
+     * @var list<Fiber>
+     */
+    private array $dead = [];
+
+    /**
      * The point where a call can be caught in flight. Suspends the running
      * call under {@see self::start()}, and does nothing outside a simulation,
      * so the same code runs unchanged in an ordinary test.
+     *
+     * It suspends whatever Fiber is current: do not reach it from inside a
+     * Fiber of your own (an event loop in the code under test), which
+     * InFlight would never resume.
      */
     public static function pause(): void
     {
@@ -107,25 +120,32 @@ final class InFlight
             return null;
         }
 
-        $i = $awaited[$n % \count($awaited)];
+        $i = $awaited[$this->modulo($n, \count($awaited))];
+        $entry = $this->entries[$i];
 
-        if ($now - $this->entries[$i]['call']->startedAt < $after) {
+        if ($now - $entry['call']->startedAt < $after) {
             return null;
         }
 
-        $this->entries[$i]['call'] = $this->entries[$i]['call']->abandoned();
+        $call = $entry['call']->abandoned();
+        $this->entries = array_map(
+            static fn(array $e): array => $e['fiber'] === $entry['fiber'] ? ['call' => $call, 'fiber' => $e['fiber']] : $e,
+            $this->entries,
+        );
 
-        return $this->entries[$i]['call'];
+        return $call;
     }
 
     /**
      * The worker running the $n-th call (modulo their number) dies: the call
-     * is dropped where it stands and never finishes.
+     * is dropped where it stands and never finishes, and none of its
+     * `finally` blocks runs.
      */
     public function crash(int $n): InFlightCall
     {
         $i = $this->index($n);
         $call = $this->entries[$i]['call'];
+        $this->dead[] = $this->entries[$i]['fiber'];
         $this->remove($i);
 
         return $call;
@@ -146,6 +166,7 @@ final class InFlight
         foreach ($this->entries as $entry) {
             if ($entry['call']->owner === $owner) {
                 $dropped[] = $entry['call'];
+                $this->dead[] = $entry['fiber'];
             } else {
                 $kept[] = $entry;
             }
@@ -220,7 +241,15 @@ final class InFlight
             throw new LogicException('No call is in flight');
         }
 
-        return $n % \count($this->entries);
+        return $this->modulo($n, \count($this->entries));
+    }
+
+    /**
+     * @param positive-int $count
+     */
+    private function modulo(int $n, int $count): int
+    {
+        return (($n % $count) + $count) % $count;
     }
 
     private function remove(int $i): void

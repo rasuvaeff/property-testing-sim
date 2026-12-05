@@ -28,7 +28,7 @@ final class RetryingClientTest
 
         Assert::false($client->wants('k1', new InFlight()));
         Assert::true($client->isAnswered('k1'));
-        Assert::same($client->answers(), ['k1' => 'charge #1']);
+        Assert::same($client->answers(), [['key' => 'k1', 'answer' => 'charge #1']]);
         Assert::same($client->unanswered(['k1', 'k2']), ['k2']);
     }
 
@@ -74,6 +74,17 @@ final class RetryingClientTest
         Expect::exception(SimulationViolation::class)->withMessage('Client k1 got "charge #2" after "charge #1"; trace: send k1');
 
         $client->receive($this->reply('k1'), final: true, answer: 'charge #2');
+    }
+
+    public function aNumericKeyStaysAString(): void
+    {
+        $client = new RetryingClient(new Trace());
+        $client->receive($this->reply('7'), final: true, answer: 'a');
+
+        Assert::true($client->isAnswered('7'));
+        Assert::false($client->isAnswered('07'));
+        Assert::same($client->answers(), [['key' => '7', 'answer' => 'a']]);
+        Assert::same($client->unanswered(['7', '07']), ['07']);
     }
 
     private function reply(string $key, bool $awaited = true): Completion
