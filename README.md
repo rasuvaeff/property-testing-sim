@@ -10,7 +10,7 @@
 
 [Русская версия](README.ru.md)
 
-Helpers for deterministic simulation in property tests: virtual time, one-shot fault injection, a lease ledger for workers holding work in flight, an effect ledger, and a trace that makes a shrunk counterexample read as a story.
+Helpers for deterministic simulation in property tests: virtual time, one-shot fault injection, calls held in flight, a retrying client, a lease ledger for workers holding work in flight, an effect ledger, and a trace that makes a shrunk counterexample read as a story.
 
 > Using an AI coding assistant? [llms.txt](llms.txt) contains a compact API reference you can share with the model.
 
@@ -191,6 +191,40 @@ $received->duplicates();           // ids that took effect more than once
 $received->missing(['d0', 'd1']);  // ['d1']
 ```
 
+### InFlight and RetryingClient
+
+Work that stays in flight between steps — a request a worker is still handling, a webhook whose processing has not returned — runs in a Fiber. The code under test marks where it may be caught with `InFlight::pause()` (a no-op outside a simulation), and rules decide what happens next.
+
+```php
+// inside your fake handler or mapper:
+InFlight::pause();
+
+// in the machine: $this->inFlight = new InFlight(); $this->provider = new RetryingClient($this->trace);
+
+private function answer(?Completion $done): void {
+    if ($done === null) {
+        return;                                          // still in flight (it paused again)
+    }
+    $status = $done->failed() ? 503 : 204;
+    $this->provider->receive($done, final: $status === 204, answer: (string) $status); // a reply nobody waits for does not count
+}
+
+#[Rule] public function deliver(): void {
+    if ($this->provider->wants('evt_1', $this->inFlight)) { // no final answer, not already waiting
+        // a Completion when the call never paused, null when it is now in flight
+        $this->answer($this->inFlight->start('evt_1', fn() => $this->processor->process($this->input), now: $this->clock->seconds(), label: '#1 evt_1', owner: 'w0'));
+    }
+}
+#[Rule] #[Precondition('hasInFlight')] public function finish(int $n): void { $this->answer($this->inFlight->finish($n)); }
+#[Rule] public function timeOut(int $n): void { $this->inFlight->timeOut($n, now: $this->clock->seconds(), after: 10); } // the worker keeps running
+#[Rule] #[Precondition('hasInFlight')] public function crash(int $n): void { $this->inFlight->crash($n); } // never finishes, runs no `finally`
+// $inFlight->crashOwner('w0') drops everything one worker was running
+// $clock->advanceBefore($seconds, $inFlight->deadlines(60)) keeps every call shorter than a lease
+// $this->provider->unanswered(['evt_1', 'evt_2']) for Drain
+```
+
+`RetryingClient::receive()` throws a `SimulationViolation` when a second final answer for one key differs from the first: the client would have acted on both. The payments and idempotency pilots found their bugs with exactly this pair: a provider that stops on its first 2xx, a client that resends a payment under one key.
+
 ### Trace and SimulationViolation
 
 ```php
@@ -228,6 +262,10 @@ $faults->disarm();
 | `LeaseLedger` | Leases each worker believes it holds: `grant()` (returns a preempted lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |
 | `Lease` | `key`, `holder`, `grantedAt`, `expiresAt`, `isValidAt()` |
 | `EffectLedger` | Per-id effect counter: `record()`, `count()`, `duplicates()`, `missing()`, `all()` |
+| `InFlight` | Calls held in flight in a Fiber: `pause()`, `start()`, `finish()`, `timeOut()`, `crash()`, `crashOwner()`, `awaits()`, `hasAwaited()`, `calls()`, `deadlines()`, `count()`, `isEmpty()` |
+| `InFlightCall` | `key`, `label`, `owner`, `startedAt`, `awaited` |
+| `Completion` | How a call ended: `call`, `value`, `error`, `failed()` |
+| `RetryingClient` | Resends under one key until a final answer: `wants()`, `receive()`, `isAnswered()`, `answers()`, `unanswered()` |
 | `Trace` | Ordered steps; `Countable`, `Stringable` |
 | `SimulationViolation` | An invariant broke; the message carries the trace, `steps` the list |
 | `Drain` | `run(settled, step, trace)` until the system settles, or a liveness violation |

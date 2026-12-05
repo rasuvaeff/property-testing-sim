@@ -7,7 +7,9 @@ Guidance for AI agents working on this package. Read before changing code.
 `rasuvaeff/property-testing-sim` holds the reusable parts of a deterministic
 simulation inside a property test: `SimClock` (PSR-20 virtual time),
 `Faults` + `FaultMode` + `InjectedFault` (one-shot fault injection for
-per-interface decorators), `LeaseLedger` + `Lease` (what each simulated worker
+per-interface decorators), `InFlight` + `InFlightCall` + `Completion` (calls
+held in flight in a Fiber), `RetryingClient` (the resending side of an
+at-least-once protocol), `LeaseLedger` + `Lease` (what each simulated worker
 believes it holds), `EffectLedger` (per-id external effects), `Trace` +
 `SimulationViolation`, and `Drain` (the fault-free liveness tail). Namespace
 `Rasuvaeff\PropertyTesting\Sim`.
@@ -74,6 +76,12 @@ make release-check
   assumption).
 - **`SimClock::advanceBefore()` stops one second short** of the nearest
   deadline still ahead, and ignores deadlines already passed.
+- **`InFlight::pause()` is a no-op outside a Fiber.** The code under test
+  calls it unconditionally, so the same fake runs in ordinary unit tests;
+  never make it throw or require a simulation.
+- **`RetryingClient` ignores a reply nobody waits for.** A client that timed
+  out never sees the late answer; counting it would hide every
+  "acknowledged after the caller gave up" bug.
 - **No reflection proxy.** Decorators stay per interface in the consumer, so
   psalm keeps checking their signatures.
 - Code: `declare(strict_types=1)`, `final readonly class` for values,

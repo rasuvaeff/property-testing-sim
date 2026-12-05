@@ -4,7 +4,8 @@ description: >-
   Build a deterministic simulation test (VOPR-style) for a PHP component with
   rasuvaeff/property-testing-sim on top of rasuvaeff/property-testing-core
   Gen::rules machines — virtual SimClock, one-shot Faults on per-interface
-  decorators, LeaseLedger for workers holding work in flight, EffectLedger,
+  decorators, InFlight calls paused in a Fiber, RetryingClient, LeaseLedger
+  for workers holding work in flight, EffectLedger,
   Trace, Drain. Use when testing workers, outboxes, queues, webhook
   delivery, claims/leases, retries or anything whose guarantees must survive
   transient storage failures, slow or crashed workers.
@@ -29,7 +30,13 @@ your tests. Full API: `vendor/rasuvaeff/property-testing-sim/llms.txt`.
    `saveReplyLost`, `markPublishedFails`, ...). Split a worker's action into
    *claim* and *finish* rules when work can stay in flight — both webhooks
    findings came only from that split. A worker crash is a rule
-   (`LeaseLedger::forget()`).
+   (`LeaseLedger::forget()`, `InFlight::crash()`/`crashOwner()`).
+   When a request must be caught *inside* the SUT (between claim and
+   outcome), call `InFlight::pause()` in your fake handler/mapper, start the
+   call with `InFlight::start()` and give `finish`, `timeOut` and `crash`
+   their own rules. Model the other side with `RetryingClient` — a provider
+   that stops on its first 2xx, a client resending under one key: the
+   payments and idempotency findings were invisible from the storage.
 4. **Invariants** throw `SimulationViolation($message, $this->trace)` and
    check effects through `EffectLedger`, not only the storage's own status.
 5. **Modes via the constructor**, built in the `RuleSequence::run()` factory:

@@ -191,6 +191,40 @@ $received->duplicates();           // id, сработавшие больше о
 $received->missing(['d0', 'd1']);  // ['d1']
 ```
 
+### InFlight и RetryingClient
+
+Работа, которая остаётся «в полёте» между шагами, — запрос, который воркер ещё обрабатывает, вебхук, обработка которого не вернулась, — выполняется в Fiber. Тестируемый код отмечает точку, где его можно застать, вызовом `InFlight::pause()` (вне симуляции ничего не делает), а что будет дальше, решают правила.
+
+```php
+// внутри фейкового обработчика или маппера:
+InFlight::pause();
+
+// в машине: $this->inFlight = new InFlight(); $this->provider = new RetryingClient($this->trace);
+
+private function answer(?Completion $done): void {
+    if ($done === null) {
+        return;                                          // всё ещё «в полёте» (остановился снова)
+    }
+    $status = $done->failed() ? 503 : 204;
+    $this->provider->receive($done, final: $status === 204, answer: (string) $status); // ответ, которого никто не ждёт, не считается
+}
+
+#[Rule] public function deliver(): void {
+    if ($this->provider->wants('evt_1', $this->inFlight)) { // нет финального ответа и не ждёт уже
+        // Completion, если вызов не остановился, null — если он теперь «в полёте»
+        $this->answer($this->inFlight->start('evt_1', fn() => $this->processor->process($this->input), now: $this->clock->seconds(), label: '#1 evt_1', owner: 'w0'));
+    }
+}
+#[Rule] #[Precondition('hasInFlight')] public function finish(int $n): void { $this->answer($this->inFlight->finish($n)); }
+#[Rule] public function timeOut(int $n): void { $this->inFlight->timeOut($n, now: $this->clock->seconds(), after: 10); } // воркер продолжает
+#[Rule] #[Precondition('hasInFlight')] public function crash(int $n): void { $this->inFlight->crash($n); } // не закончится и не выполнит `finally`
+// $inFlight->crashOwner('w0') снимает всё, что выполнял один воркер
+// $clock->advanceBefore($seconds, $inFlight->deadlines(60)) держит каждый вызов короче lease
+// $this->provider->unanswered(['evt_1', 'evt_2']) для Drain
+```
+
+`RetryingClient::receive()` бросает `SimulationViolation`, когда второй финальный ответ по одному ключу отличается от первого: клиент действовал бы по обоим. Пилоты payments и идемпотентности нашли свои баги именно этой парой: провайдер, который останавливается на первом 2xx, и клиент, повторяющий платёж под одним ключом.
+
 ### Trace и SimulationViolation
 
 ```php
@@ -228,6 +262,10 @@ $faults->disarm();
 | `LeaseLedger` | Lease, которые считает своими каждый воркер: `grant()` (возвращает перехваченный lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |
 | `Lease` | `key`, `holder`, `grantedAt`, `expiresAt`, `isValidAt()` |
 | `EffectLedger` | Счётчик эффектов по id: `record()`, `count()`, `duplicates()`, `missing()`, `all()` |
+| `InFlight` | Вызовы «в полёте» в Fiber: `pause()`, `start()`, `finish()`, `timeOut()`, `crash()`, `crashOwner()`, `awaits()`, `hasAwaited()`, `calls()`, `deadlines()`, `count()`, `isEmpty()` |
+| `InFlightCall` | `key`, `label`, `owner`, `startedAt`, `awaited` |
+| `Completion` | Чем закончился вызов: `call`, `value`, `error`, `failed()` |
+| `RetryingClient` | Повторяет под одним ключом до финального ответа: `wants()`, `receive()`, `isAnswered()`, `answers()`, `unanswered()` |
 | `Trace` | Шаги по порядку; `Countable`, `Stringable` |
 | `SimulationViolation` | Инвариант нарушен; в сообщении trace, в `steps` — список |
 | `Drain` | `run(settled, step, trace)` до устойчивого состояния, иначе нарушение живучести |
