@@ -10,7 +10,7 @@
 
 [Русская версия](README.ru.md)
 
-Helpers for deterministic simulation in property tests: virtual time, one-shot fault injection, a lease ledger for workers holding work in flight, an effect ledger, and a trace that makes a shrunk counterexample read as a story.
+Helpers for deterministic simulation in property tests: virtual time, one-shot fault injection, calls held in flight, a retrying client, a lease ledger for workers holding work in flight, an effect ledger, and a trace that makes a shrunk counterexample read as a story.
 
 > Using an AI coding assistant? [llms.txt](llms.txt) contains a compact API reference you can share with the model.
 
@@ -191,6 +191,34 @@ $received->duplicates();           // ids that took effect more than once
 $received->missing(['d0', 'd1']);  // ['d1']
 ```
 
+### InFlight and RetryingClient
+
+Work that stays in flight between steps — a request a worker is still handling, a webhook whose processing has not returned — runs in a Fiber. The code under test marks where it may be caught with `InFlight::pause()` (a no-op outside a simulation), and rules decide what happens next.
+
+```php
+// inside your fake handler or mapper:
+InFlight::pause();
+
+// in the machine:
+$inFlight = new InFlight();
+$provider = new RetryingClient($trace);
+
+if ($provider->wants('evt_1', $inFlight)) {             // no final answer, not already waiting
+    $done = $inFlight->start('evt_1', fn() => $processor->process($input), now: $clock->seconds(), label: '#1 evt_1', owner: 'w0');
+    // $done is a Completion when the call never paused, null when it is in flight
+}
+
+$done = $inFlight->finish($n);                           // the n-th call (modulo) runs to its end
+$provider->receive($done, final: $status === 204);       // a reply nobody waits for does not count
+$inFlight->timeOut($n, now: $clock->seconds(), after: 10); // the caller gives up; the worker keeps running
+$inFlight->crash($n);                                    // the worker dies, the call never finishes
+$inFlight->crashOwner('w0');                             // ...with everything else it was running
+$clock->advanceBefore($seconds, $inFlight->deadlines(60)); // keep every call shorter than a lease
+$provider->unanswered(['evt_1', 'evt_2']);               // for Drain
+```
+
+`RetryingClient::receive()` throws a `SimulationViolation` when a second final answer for one key differs from the first: the client would have acted on both. The payments and idempotency pilots found their bugs with exactly this pair: a provider that stops on its first 2xx, a client that resends a payment under one key.
+
 ### Trace and SimulationViolation
 
 ```php
@@ -228,6 +256,10 @@ $faults->disarm();
 | `LeaseLedger` | Leases each worker believes it holds: `grant()` (returns a preempted lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |
 | `Lease` | `key`, `holder`, `grantedAt`, `expiresAt`, `isValidAt()` |
 | `EffectLedger` | Per-id effect counter: `record()`, `count()`, `duplicates()`, `missing()`, `all()` |
+| `InFlight` | Calls held in flight in a Fiber: `pause()`, `start()`, `finish()`, `timeOut()`, `crash()`, `crashOwner()`, `awaits()`, `hasAwaited()`, `calls()`, `deadlines()`, `count()`, `isEmpty()` |
+| `InFlightCall` | `key`, `label`, `owner`, `startedAt`, `awaited` |
+| `Completion` | How a call ended: `call`, `value`, `error`, `failed()` |
+| `RetryingClient` | Resends under one key until a final answer: `wants()`, `receive()`, `isAnswered()`, `answers()`, `unanswered()` |
 | `Trace` | Ordered steps; `Countable`, `Stringable` |
 | `SimulationViolation` | An invariant broke; the message carries the trace, `steps` the list |
 | `Drain` | `run(settled, step, trace)` until the system settles, or a liveness violation |

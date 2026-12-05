@@ -191,6 +191,34 @@ $received->duplicates();           // id, сработавшие больше о
 $received->missing(['d0', 'd1']);  // ['d1']
 ```
 
+### InFlight и RetryingClient
+
+Работа, которая остаётся «в полёте» между шагами, — запрос, который воркер ещё обрабатывает, вебхук, обработка которого не вернулась, — выполняется в Fiber. Тестируемый код отмечает точку, где его можно застать, вызовом `InFlight::pause()` (вне симуляции ничего не делает), а что будет дальше, решают правила.
+
+```php
+// внутри фейкового обработчика или маппера:
+InFlight::pause();
+
+// в машине:
+$inFlight = new InFlight();
+$provider = new RetryingClient($trace);
+
+if ($provider->wants('evt_1', $inFlight)) {             // нет финального ответа и не ждёт уже
+    $done = $inFlight->start('evt_1', fn() => $processor->process($input), now: $clock->seconds(), label: '#1 evt_1', owner: 'w0');
+    // $done — Completion, если вызов не остановился, null — если он «в полёте»
+}
+
+$done = $inFlight->finish($n);                           // n-й вызов (по модулю) доходит до конца
+$provider->receive($done, final: $status === 204);       // ответ, которого никто не ждёт, не считается
+$inFlight->timeOut($n, now: $clock->seconds(), after: 10); // вызывающий перестаёт ждать; воркер продолжает
+$inFlight->crash($n);                                    // воркер умер, вызов не закончится никогда
+$inFlight->crashOwner('w0');                             // ...вместе со всем, что он выполнял
+$clock->advanceBefore($seconds, $inFlight->deadlines(60)); // каждый вызов короче lease
+$provider->unanswered(['evt_1', 'evt_2']);               // для Drain
+```
+
+`RetryingClient::receive()` бросает `SimulationViolation`, когда второй финальный ответ по одному ключу отличается от первого: клиент действовал бы по обоим. Пилоты payments и идемпотентности нашли свои баги именно этой парой: провайдер, который останавливается на первом 2xx, и клиент, повторяющий платёж под одним ключом.
+
 ### Trace и SimulationViolation
 
 ```php
@@ -228,6 +256,10 @@ $faults->disarm();
 | `LeaseLedger` | Lease, которые считает своими каждый воркер: `grant()` (возвращает перехваченный lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |
 | `Lease` | `key`, `holder`, `grantedAt`, `expiresAt`, `isValidAt()` |
 | `EffectLedger` | Счётчик эффектов по id: `record()`, `count()`, `duplicates()`, `missing()`, `all()` |
+| `InFlight` | Вызовы «в полёте» в Fiber: `pause()`, `start()`, `finish()`, `timeOut()`, `crash()`, `crashOwner()`, `awaits()`, `hasAwaited()`, `calls()`, `deadlines()`, `count()`, `isEmpty()` |
+| `InFlightCall` | `key`, `label`, `owner`, `startedAt`, `awaited` |
+| `Completion` | Чем закончился вызов: `call`, `value`, `error`, `failed()` |
+| `RetryingClient` | Повторяет под одним ключом до финального ответа: `wants()`, `receive()`, `isAnswered()`, `answers()`, `unanswered()` |
 | `Trace` | Шаги по порядку; `Countable`, `Stringable` |
 | `SimulationViolation` | Инвариант нарушен; в сообщении trace, в `steps` — список |
 | `Drain` | `run(settled, step, trace)` до устойчивого состояния, иначе нарушение живучести |
