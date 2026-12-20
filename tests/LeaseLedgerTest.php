@@ -101,7 +101,7 @@ final class LeaseLedgerTest
         Assert::same(\count($ledger->heldBy('w0')), 1);
     }
 
-    public function foreignLeasesGrantedAtTheSameSecondReportTheFirstRecorded(): void
+    public function aTieOnGrantedAtGoesToTheHolderFirstInTheLedger(): void
     {
         $ledger = new LeaseLedger();
         $ledger->grant('d0', 'w0', now: 100, ttl: 300);

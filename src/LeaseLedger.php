@@ -30,7 +30,8 @@ final class LeaseLedger
      * preemption, which a test usually turns into a violation — or null when
      * the key was free or every earlier lease on it had expired. With several
      * foreign leases still valid on the key, the earliest one (by grantedAt)
-     * is returned; the ledger is not pruned, expired entries stay for
+     * is returned, a tie going to the holder that first appeared in the
+     * ledger; the ledger is not pruned, expired entries stay for
      * {@see self::take()} and audits. Numeric ids such as "7" are compared as
      * strings, so a holder retaking its own key is never a preemption.
      *
