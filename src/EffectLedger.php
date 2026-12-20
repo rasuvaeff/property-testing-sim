@@ -13,7 +13,11 @@ namespace Rasuvaeff\PropertyTesting\Sim;
  */
 final class EffectLedger
 {
-    /** @var array<non-empty-string, positive-int> */
+    /**
+     * Each entry keeps its id: PHP turns a numeric-string array key such as '12345' into an int.
+     *
+     * @var array<array-key, array{id: non-empty-string, count: positive-int}>
+     */
     private array $counts = [];
 
     /**
@@ -21,7 +25,7 @@ final class EffectLedger
      */
     public function record(string $id): void
     {
-        $this->counts[$id] = ($this->counts[$id] ?? 0) + 1;
+        $this->counts[$id] = ['id' => $id, 'count' => ($this->counts[$id]['count'] ?? 0) + 1];
     }
 
     /**
@@ -31,7 +35,7 @@ final class EffectLedger
      */
     public function count(string $id): int
     {
-        return $this->counts[$id] ?? 0;
+        return $this->counts[$id]['count'] ?? 0;
     }
 
     /**
@@ -41,7 +45,15 @@ final class EffectLedger
      */
     public function duplicates(): array
     {
-        return array_keys(array_filter($this->counts, static fn(int $count): bool => $count > 1));
+        $duplicates = [];
+
+        foreach ($this->counts as $entry) {
+            if ($entry['count'] > 1) {
+                $duplicates[] = $entry['id'];
+            }
+        }
+
+        return $duplicates;
     }
 
     /**
@@ -65,10 +77,14 @@ final class EffectLedger
     }
 
     /**
-     * @return array<non-empty-string, positive-int>
+     * Id => count. PHP turns a numeric id used as an array key into an int
+     * ('12345' => 12345); {@see self::duplicates()} and {@see self::missing()}
+     * always return the ids as the strings that were recorded.
+     *
+     * @return array<array-key, positive-int>
      */
     public function all(): array
     {
-        return $this->counts;
+        return array_map(static fn(array $entry): int => $entry['count'], $this->counts);
     }
 }

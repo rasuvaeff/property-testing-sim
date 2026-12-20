@@ -20,7 +20,7 @@ use InvalidArgumentException;
  */
 final class LeaseLedger
 {
-    /** @var array<non-empty-string, list<Lease>> holder => leases, oldest first */
+    /** @var array<array-key, list<Lease>> holder => leases, oldest first; a numeric holder becomes an int key */
     private array $byHolder = [];
 
     /**
@@ -28,7 +28,12 @@ final class LeaseLedger
      *
      * Returns the lease of another holder that was still valid at $now — the
      * preemption, which a test usually turns into a violation — or null when
-     * the key was free or every earlier lease on it had expired.
+     * the key was free or every earlier lease on it had expired. With several
+     * foreign leases still valid on the key, the earliest one (by grantedAt)
+     * is returned, a tie going to the holder that first appeared in the
+     * ledger; the ledger is not pruned, expired entries stay for
+     * {@see self::take()} and audits. Numeric ids such as "7" are compared as
+     * strings, so a holder retaking its own key is never a preemption.
      *
      * @param non-empty-string $key
      * @param non-empty-string $holder
@@ -42,12 +47,12 @@ final class LeaseLedger
         $preempted = null;
 
         foreach ($this->byHolder as $other => $leases) {
-            if ($other === $holder) {
+            if ((string) $other === $holder) {
                 continue;
             }
 
             foreach ($leases as $lease) {
-                if ($lease->key === $key && $lease->isValidAt($now)) {
+                if ($lease->key === $key && $lease->isValidAt($now) && ($preempted === null || $lease->grantedAt < $preempted->grantedAt)) {
                     $preempted = $lease;
                 }
             }

@@ -18,7 +18,7 @@ effect ledgers, trace, drain.
   `RuleSequence::run(factory: ...)` closure.
 - One `#[Rule]` per fault kind (`saveFails`, `saveReplyLost`, ...): readable shrunk counterexamples.
 - Decorators around your interfaces live in your tests and route each call through `Faults::around()`.
-- A fault fires once. `FailAfterWrite` performs the call, passes the result to `onLostReply`, then throws.
+- A fault fires once. `FailAfterWrite` performs the call, passes the result to `onLostReply`, then throws. If the call throws, the fault is spent, that exception propagates and `fired()` does not list it; if `onLostReply` throws, the fault counts as fired.
 - A lease is valid while `now < expiresAt`.
 - Check liveness only after `Drain` (faults disarmed, time moved past every backoff and lease).
 
@@ -48,7 +48,7 @@ $faults->disarm();
 
 // LeaseLedger: workers' view, oldest first per holder
 $leases = new LeaseLedger();
-$preempted = $leases->grant('d0', 'w0', now: 0, ttl: 300);   // ?Lease of ANOTHER holder still valid at now; ttl < 1 throws
+$preempted = $leases->grant('d0', 'w0', now: 0, ttl: 300);   // ?Lease of ANOTHER holder still valid at now (earliest by grantedAt); ttl < 1 throws
 $lease = $leases->take('w0');                    // ?Lease, oldest
 $lease?->isValidAt(300);                          // false: expired at expiresAt
 $leases->forget('w0');                            // crash: list<Lease> it held
@@ -63,7 +63,7 @@ $received->record('d0');
 $received->count('d0');                           // int
 $received->duplicates();                          // list of ids recorded more than once
 $received->missing(['d0', 'd1']);                 // ['d1']
-$received->all();                                 // array<id, count>
+$received->all();                                 // array<id, count>; numeric ids become int keys, duplicates()/missing() keep strings
 
 // InFlight: calls caught between steps (Fiber)
 InFlight::pause();                                // in the code under test; no-op outside a Fiber; never inside your own Fiber

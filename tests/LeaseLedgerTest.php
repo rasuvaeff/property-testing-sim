@@ -68,6 +68,48 @@ final class LeaseLedgerTest
         Assert::same(\count($ledger->heldBy('w0')), 2);
     }
 
+    public function aNumericHolderRetakingItsOwnKeyIsNoPreemption(): void
+    {
+        foreach (['7', '0'] as $holder) {
+            $ledger = new LeaseLedger();
+            $ledger->grant('42', $holder, now: 100, ttl: 300);
+
+            Assert::null($ledger->grant('42', $holder, now: 200, ttl: 300));
+            Assert::same($ledger->heldBy($holder)[1]->holder, $holder);
+        }
+    }
+
+    public function aNumericForeignHolderStillPreempts(): void
+    {
+        $ledger = new LeaseLedger();
+        $ledger->grant('42', '7', now: 100, ttl: 300);
+
+        Assert::same($ledger->grant('42', '0', now: 200, ttl: 300)?->holder, '7');
+    }
+
+    public function severalForeignLeasesReportTheEarliest(): void
+    {
+        $ledger = new LeaseLedger();
+        $ledger->grant('d0', 'w1', now: 100, ttl: 300);
+        $ledger->grant('d0', 'w0', now: 50, ttl: 300);
+        $ledger->grant('d0', 'w2', now: 150, ttl: 300);
+
+        $preempted = $ledger->grant('d0', 'w3', now: 200, ttl: 300);
+
+        Assert::same($preempted?->holder, 'w0');
+        Assert::same($preempted->grantedAt, 50);
+        Assert::same(\count($ledger->heldBy('w0')), 1);
+    }
+
+    public function aTieOnGrantedAtGoesToTheHolderFirstInTheLedger(): void
+    {
+        $ledger = new LeaseLedger();
+        $ledger->grant('d0', 'w0', now: 100, ttl: 300);
+        $ledger->grant('d0', 'w1', now: 100, ttl: 300);
+
+        Assert::same($ledger->grant('d0', 'w2', now: 200, ttl: 300)?->holder, 'w0');
+    }
+
     public function otherKeysDoNotPreempt(): void
     {
         $ledger = new LeaseLedger();

@@ -67,7 +67,10 @@ final class Faults
      * With {@see FaultMode::FailAfterWrite}, $call runs and its result is
      * passed to $onLostReply before the exception is thrown — the only place
      * the simulation learns what the caller never will (the ids a lost claim
-     * took, for instance).
+     * took, for instance). One armed fault covers exactly the next call: if
+     * $call itself throws, the fault is spent, the exception propagates as is
+     * and $operation is not recorded in {@see self::fired()}; if $onLostReply
+     * throws, the fault counts as fired and that exception propagates.
      *
      * @template T
      *
@@ -84,14 +87,16 @@ final class Faults
 
         $fault = $this->armed[$operation];
         unset($this->armed[$operation]);
-        $this->fired[] = $operation;
 
         if ($fault['mode'] === FaultMode::FailAfterWrite) {
             $result = $call();
+            $this->fired[] = $operation;
 
             if ($onLostReply instanceof \Closure) {
                 $onLostReply($result);
             }
+        } else {
+            $this->fired[] = $operation;
         }
 
         throw $fault['throw'] !== null

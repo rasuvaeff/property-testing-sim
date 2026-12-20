@@ -68,6 +68,11 @@ make release-check
 - **`FaultMode::FailAfterWrite` runs the call first**, hands the result to
   `onLostReply`, then throws. Swapping the order turns "the write committed,
   the reply was lost" into a plain failure and hides every at-least-once bug.
+  `fired()` means "the fault happened": a call that throws by itself spends
+  the slot but is not recorded.
+- **Ids are strings, array keys are not.** PHP turns `"7"` into int `7` as an
+  array key; compare `(string) $key` or keep the id inside the entry
+  (`RetryingClient`, `EffectLedger`). Tests cover `"0"` and `"7"`.
 - **A lease is valid strictly before `expiresAt`.** `isValidAt($expiresAt)`
   is false: from that second on another worker may take the key, as
   `claimReady(... leaseSeconds)` storages compute it (`claimedAt <= now - ttl`).
