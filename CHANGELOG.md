@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.1 — 2026-12-20
+
+- Fixed numeric ids: `LeaseLedger::grant()` no longer reports a holder such as `"7"` or `"0"` retaking its own key as a preemption, and `EffectLedger::duplicates()` returns numeric ids as the recorded strings (`"12345"`, not `12345`). `EffectLedger::all()` stays a map, so PHP still turns numeric keys into ints there (#5).
+- `LeaseLedger::grant()` with several foreign leases still valid on the key returns the earliest one by `grantedAt` (previously the last one found); the ledger is not pruned (#5).
+- `Faults::around()` with `FaultMode::FailAfterWrite`: if the call itself throws, the fault is spent, the exception propagates unchanged and the operation is not added to `fired()`; if `onLostReply` throws, the fault counts as fired and that exception propagates (#5).
+
 ## 0.2.0 — 2026-12-05
 
 - Added `InFlight` with `InFlightCall` and `Completion`: calls held in flight in a Fiber between steps (`InFlight::pause()` in the code under test), finished, timed out by the caller or dropped by a crash; `deadlines()` for `SimClock::advanceBefore()` (#2).

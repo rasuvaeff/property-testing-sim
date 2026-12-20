@@ -103,6 +103,53 @@ final class FaultsTest
         Assert::same($lost, ['m1', 'm2']);
     }
 
+    public function aThrowingWriteSpendsTheFaultWithoutFiringIt(): void
+    {
+        $faults = new Faults();
+        $faults->arm('save', FaultMode::FailAfterWrite);
+        $write = new \RuntimeException('deadlock');
+        $listened = false;
+
+        try {
+            $faults->around(
+                'save',
+                static fn(): never => throw $write,
+                static function () use (&$listened): void {
+                    $listened = true;
+                },
+            );
+            Assert::fail('expected the write exception');
+        } catch (\RuntimeException $e) {
+            Assert::same($e, $write);
+        }
+
+        Assert::false($listened);
+        Assert::false($faults->isArmed('save'));
+        Assert::same($faults->fired(), []);
+        Assert::same($faults->around('save', static fn(): int => 1), 1);
+    }
+
+    public function aThrowingListenerStillCountsTheFaultAsFired(): void
+    {
+        $faults = new Faults();
+        $faults->arm('claim', FaultMode::FailAfterWrite);
+        $listener = new \LogicException('listener');
+
+        try {
+            $faults->around(
+                'claim',
+                static fn(): int => 1,
+                static fn(int $result): never => throw $listener,
+            );
+            Assert::fail('expected the listener exception');
+        } catch (\LogicException $e) {
+            Assert::same($e, $listener);
+        }
+
+        Assert::false($faults->isArmed('claim'));
+        Assert::same($faults->fired(), ['claim']);
+    }
+
     public function failAfterWriteWithoutAListenerStillThrows(): void
     {
         $faults = new Faults();

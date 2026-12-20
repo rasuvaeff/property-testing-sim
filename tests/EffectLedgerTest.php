@@ -26,6 +26,22 @@ final class EffectLedgerTest
         Assert::same($ledger->all(), ['m1' => 2, 'm2' => 1]);
     }
 
+    public function numericIdsStayStrings(): void
+    {
+        $ledger = new EffectLedger();
+        $ledger->record('12345');
+        $ledger->record('12345');
+        $ledger->record('0');
+        $ledger->record('0');
+        $ledger->record('7');
+
+        Assert::same($ledger->duplicates(), ['12345', '0']);
+        Assert::true(\in_array('12345', $ledger->duplicates(), strict: true));
+        Assert::same($ledger->count('12345'), 2);
+        Assert::same($ledger->missing(['12345', '0', '8']), ['8']);
+        Assert::same($ledger->all(), [12345 => 2, 0 => 2, 7 => 1]);
+    }
+
     public function reportsDuplicatesAndMissingIds(): void
     {
         $ledger = new EffectLedger();

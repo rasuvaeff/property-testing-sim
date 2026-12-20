@@ -257,9 +257,9 @@ $faults->disarm();
 |---|---|
 | `SimClock` | PSR-20 virtual clock: `now()`, `seconds()`, `advance()`, `advanceBefore()` |
 | `Faults` | One-shot fault injection: `arm()`, `around()`, `isArmed()`, `fired()`, `disarm()` |
-| `FaultMode` | `Fail` (throw before the call) or `FailAfterWrite` (run it, then throw) |
+| `FaultMode` | `Fail` (throw before the call) or `FailAfterWrite` (run it, then throw; a throwing call is propagated as is and not counted in `fired()`) |
 | `InjectedFault` | The default exception of an armed fault: `operation`, `mode` |
-| `LeaseLedger` | Leases each worker believes it holds: `grant()` (returns a preempted lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |
+| `LeaseLedger` | Leases each worker believes it holds: `grant()` (returns the earliest preempted lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |
 | `Lease` | `key`, `holder`, `grantedAt`, `expiresAt`, `isValidAt()` |
 | `EffectLedger` | Per-id effect counter: `record()`, `count()`, `duplicates()`, `missing()`, `all()` |
 | `InFlight` | Calls held in flight in a Fiber: `pause()`, `start()`, `finish()`, `timeOut()`, `crash()`, `crashOwner()`, `awaits()`, `hasAwaited()`, `calls()`, `deadlines()`, `count()`, `isEmpty()` |

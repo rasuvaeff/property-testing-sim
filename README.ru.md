@@ -257,9 +257,9 @@ $faults->disarm();
 |---|---|
 | `SimClock` | Виртуальные часы PSR-20: `now()`, `seconds()`, `advance()`, `advanceBefore()` |
 | `Faults` | Разовые сбои: `arm()`, `around()`, `isArmed()`, `fired()`, `disarm()` |
-| `FaultMode` | `Fail` (бросить до вызова) или `FailAfterWrite` (выполнить, потом бросить) |
+| `FaultMode` | `Fail` (бросить до вызова) или `FailAfterWrite` (выполнить, потом бросить; исключение самого вызова пробрасывается как есть и в `fired()` не попадает) |
 | `InjectedFault` | Исключение взведённого сбоя по умолчанию: `operation`, `mode` |
-| `LeaseLedger` | Lease, которые считает своими каждый воркер: `grant()` (возвращает перехваченный lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |
+| `LeaseLedger` | Lease, которые считает своими каждый воркер: `grant()` (возвращает самый ранний перехваченный lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |
 | `Lease` | `key`, `holder`, `grantedAt`, `expiresAt`, `isValidAt()` |
 | `EffectLedger` | Счётчик эффектов по id: `record()`, `count()`, `duplicates()`, `missing()`, `all()` |
 | `InFlight` | Вызовы «в полёте» в Fiber: `pause()`, `start()`, `finish()`, `timeOut()`, `crash()`, `crashOwner()`, `awaits()`, `hasAwaited()`, `calls()`, `deadlines()`, `count()`, `isEmpty()` |
