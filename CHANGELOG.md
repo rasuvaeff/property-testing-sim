@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.0.0 — 2026-12-31
 
 The public API is frozen from here on: see "Compatibility policy" in the README. Nothing in `src/` changed since 0.2.1, so an upgrade is a constraint change.
 
