@@ -7,6 +7,7 @@ namespace Rasuvaeff\PropertyTesting\Sim\Tests;
 use Rasuvaeff\PropertyTesting\ArbitraryInterface;
 use Rasuvaeff\PropertyTesting\Gen;
 use Rasuvaeff\PropertyTesting\Property;
+use Rasuvaeff\PropertyTesting\Sim\ErrorReply;
 use Rasuvaeff\PropertyTesting\Sim\FaultMode;
 use Rasuvaeff\PropertyTesting\Sim\Faults;
 use Rasuvaeff\PropertyTesting\Sim\InjectedFault;
@@ -18,6 +19,7 @@ use Testo\Test;
 #[Test]
 #[Covers(Faults::class)]
 #[Covers(InjectedFault::class)]
+#[Covers(ErrorReply::class)]
 final class FaultsTest
 {
     public function anUnarmedCallPassesThrough(): void
@@ -50,6 +52,38 @@ final class FaultsTest
         Assert::false($ran);
         Assert::same($faults->fired(), ['save']);
         Assert::false($faults->isArmed('save'));
+    }
+
+    public function anErrorReplyIsReturnedInsteadOfThrown(): void
+    {
+        $faults = new Faults();
+        $faults->arm('store', throw: static fn(string $operation, FaultMode $mode): ErrorReply => new ErrorReply("{$operation} {$mode->value}"));
+        $ran = 0;
+        $call = static function () use (&$ran): string {
+            ++$ran;
+
+            return 'ok';
+        };
+
+        Assert::same($faults->around('store', $call), 'store fail');
+        Assert::same($ran, 0);
+        Assert::same($faults->fired(), ['store']);
+        Assert::same($faults->around('store', $call), 'ok');
+    }
+
+    public function anErrorReplyAfterTheWriteHidesTheResult(): void
+    {
+        $faults = new Faults();
+        $faults->armCall(0, FaultMode::FailAfterWrite, static fn(): ErrorReply => new ErrorReply(value: false));
+        $lost = null;
+
+        $reply = $faults->around('store', static fn(): int => 42, static function (int $result) use (&$lost): void {
+            $lost = $result;
+        });
+
+        Assert::false($reply);
+        Assert::same($lost, 42);
+        Assert::same($faults->firedAt(), [0]);
     }
 
     public function aFaultIsOneShot(): void

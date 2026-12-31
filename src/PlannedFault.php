@@ -14,7 +14,7 @@ use Closure;
 final readonly class PlannedFault implements \Stringable
 {
     /**
-     * @param (Closure(string, FaultMode): \Throwable)|null $throw
+     * @param (Closure(string, FaultMode): (\Throwable|ErrorReply))|null $throw
      */
     public function __construct(
         public int $position,

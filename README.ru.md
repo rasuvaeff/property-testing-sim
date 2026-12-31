@@ -156,6 +156,7 @@ final class FaultyStorage implements StorageInterface
 $faults->arm('save');                                   // следующий save() бросает до записи
 $faults->arm('save', FaultMode::FailAfterWrite);        // следующий save() пишет, потом бросает
 $faults->arm('save', throw: fn(string $op, FaultMode $m) => new DeadlockException());
+$faults->arm('save', throw: fn(string $op, FaultMode $m) => new ErrorReply(false)); // save() вернёт false
 $faults->fired();                                       // ['save', ...] по порядку
 $faults->disarm();                                      // для дренажа без сбоев
 ```
@@ -192,6 +193,7 @@ Any failure:  6 cases passed: cache.get, cache.set, cache.delete
 
 - `depth: 2` роняет ещё и каждый следующий вызов после первого сбоя, включая вызовы, которые этот сбой породил: повтор, обработчик ошибок. Число прогонов растёт как квадрат числа вызовов.
 - `failures: ['timeout' => fn(string $op, FaultMode $m) => new TimeoutException()]` задаёт исключения. Дайте то, которое код **не** называет в `catch`: тест, бросающий ожидаемое исключение, доказывает лишь, что ловится именно оно.
+- `failures: ['returned' => fn(string $op, FaultMode $m) => new ErrorReply(false)]` — вызов **возвращает** ошибку. Это для клиентов, которые не бросают: `apcu_store()` и phpredis возвращают `false`, Predis с `exceptions => false` — `Predis\Response\Error`. Код, который ловит только исключения, принимает такое значение за ответ. Значение должно подходить под тип результата метода; фабрика может выбрать его по `$op`.
 - Сценарий строит всё заново и до сбоя каждый раз делает одни и те же вызовы, иначе перебор бросает `LogicException`. Какой сбой впереди, он не знает; `$faults->fired()` говорит, какие уже случились, а `$faults->disarm()` прекращает их для повтора без сбоев.
 - Падение без единого сбоя пробрасывается как есть: значит, неверна проверка или код сломан и так.
 - **Что может упасть, решаете вы.** Вызов в обход `Faults` не упадёт никогда. У HTTP-клиента это `sendRequest()` *и* чтение тела.
@@ -296,6 +298,7 @@ $faults->disarm();
 | `FaultSweep` | Роняет каждый вызов сценария по очереди: `run()`; `failures`, `depth` |
 | `FaultSweepReport` | Чистый перебор: `cases`, `operations` — что роняли |
 | `FaultMode` | `Fail` (бросить до вызова) или `FailAfterWrite` (выполнить, потом бросить; исключение самого вызова пробрасывается как есть и в `fired()` не попадает) |
+| `ErrorReply` | Возвращается фабрикой сбоя: вызов вернёт `value`, а не бросит |
 | `InjectedFault` | Исключение взведённого сбоя по умолчанию: `operation`, `mode` |
 | `LeaseLedger` | Lease, которые считает своими каждый воркер: `grant()` (возвращает самый ранний перехваченный lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |
 | `Lease` | `key`, `holder`, `grantedAt`, `expiresAt`, `isValidAt()` |

@@ -27,10 +27,10 @@ use InvalidArgumentException;
  */
 final class Faults
 {
-    /** @var array<string, array{mode: FaultMode, throw: (Closure(string, FaultMode): \Throwable)|null}> */
+    /** @var array<string, array{mode: FaultMode, throw: (Closure(string, FaultMode): (\Throwable|ErrorReply))|null}> */
     private array $armed = [];
 
-    /** @var array<int, array{mode: FaultMode, throw: (Closure(string, FaultMode): \Throwable)|null}> */
+    /** @var array<int, array{mode: FaultMode, throw: (Closure(string, FaultMode): (\Throwable|ErrorReply))|null}> */
     private array $armedCalls = [];
 
     /** @var list<string> */
@@ -46,7 +46,8 @@ final class Faults
      * Arms the next call of $operation. Arming an operation that is already
      * armed replaces the earlier fault.
      *
-     * @param (Closure(string, FaultMode): \Throwable)|null $throw builds the exception; null throws {@see InjectedFault}
+     * @param (Closure(string, FaultMode): (\Throwable|ErrorReply))|null $throw builds the exception, or the {@see ErrorReply} to
+     *                                                                        return instead; null throws {@see InjectedFault}
      */
     public function arm(string $operation, FaultMode $mode = FaultMode::Fail, ?Closure $throw = null): void
     {
@@ -63,7 +64,8 @@ final class Faults
      * goes before a fault armed for the operation, which then waits for the
      * next call. A position already passed never fires.
      *
-     * @param (Closure(string, FaultMode): \Throwable)|null $throw builds the exception; null throws {@see InjectedFault}
+     * @param (Closure(string, FaultMode): (\Throwable|ErrorReply))|null $throw builds the exception, or the {@see ErrorReply} to
+     *                                                                        return instead; null throws {@see InjectedFault}
      */
     public function armCall(int $position, FaultMode $mode = FaultMode::Fail, ?Closure $throw = null): void
     {
@@ -92,12 +94,16 @@ final class Faults
      * Runs $call, or fails it if $operation is armed.
      *
      * With {@see FaultMode::FailAfterWrite}, $call runs and its result is
-     * passed to $onLostReply before the exception is thrown — the only place
+     * passed to $onLostReply before the fault reaches the caller — the only place
      * the simulation learns what the caller never will (the ids a lost claim
      * took, for instance). One armed fault covers exactly the next call: if
      * $call itself throws, the fault is spent, the exception propagates as is
      * and $operation is not recorded in {@see self::fired()}; if $onLostReply
      * throws, the fault counts as fired and that exception propagates.
+     *
+     * A factory that gives an {@see ErrorReply} makes the call return its
+     * value, whatever T is: the caller gets what a client that does not throw
+     * would give it.
      *
      * @template T
      *
@@ -134,9 +140,18 @@ final class Faults
             $this->firedAt[] = $position;
         }
 
-        throw $fault['throw'] !== null
+        $failure = $fault['throw'] !== null
             ? ($fault['throw'])($operation, $fault['mode'])
             : new InjectedFault($operation, $fault['mode']);
+
+        if ($failure instanceof ErrorReply) {
+            /** @psalm-var T $reply */
+            $reply = $failure->value;
+
+            return $reply;
+        }
+
+        throw $failure;
     }
 
     /**
