@@ -263,20 +263,57 @@ $faults->disarm();
 | `Lease` | `key`, `holder`, `grantedAt`, `expiresAt`, `isValidAt()` |
 | `EffectLedger` | Per-id effect counter: `record()`, `count()`, `duplicates()`, `missing()`, `all()` |
 | `InFlight` | Calls held in flight in a Fiber: `pause()`, `start()`, `finish()`, `timeOut()`, `crash()`, `crashOwner()`, `awaits()`, `hasAwaited()`, `calls()`, `deadlines()`, `count()`, `isEmpty()` |
-| `InFlightCall` | `key`, `label`, `owner`, `startedAt`, `awaited` |
+| `InFlightCall` | `key`, `label`, `owner`, `startedAt`, `awaited`, `abandoned()` (a copy nobody waits for) |
 | `Completion` | How a call ended: `call`, `value`, `error`, `failed()` |
 | `RetryingClient` | Resends under one key until a final answer: `wants()`, `receive()`, `isAnswered()`, `answers()`, `unanswered()` |
 | `Trace` | Ordered steps; `Countable`, `Stringable` |
 | `SimulationViolation` | An invariant broke; the message carries the trace, `steps` the list |
 | `Drain` | `run(settled, step, trace)` until the system settles, or a liveness violation |
 
+## Two defects, step by step
+
+Both pilot findings are rebuilt as small runnable examples. Each runs one machine against the defective and the fixed code, and the engine shrinks what it finds.
+
+**A message stranded by two ordinary failures** ([source](examples/outbox_stranded_message.php), the original: [yii3-outbox#49](https://github.com/rasuvaeff/yii3-outbox/issues/49)). The worker gave the outcome write a second try after a successful publish, but not after a failed one:
+
+```
+php examples/outbox_stranded_message.php
+Second try after a publish:  m0 is stuck in processing; trace: next publish fails | add m0 | next record fails | worker threw: Injected record failure (fail)
+Second try on both paths:    300 runs passed
+```
+
+**A late worker that breaks more than its own delivery** ([source](examples/webhook_lease_overrun.php), the original: [yii3-webhooks#38](https://github.com/rasuvaeff/yii3-webhooks/issues/38)). The first run is green because it stays inside the assumption. The third tolerates the first defect to reach the one behind it:
+
+```
+php examples/webhook_lease_overrun.php
+No worker is late: 500 runs passed
+A worker is late:  w0 claimed the delivery inside the lease of w1; trace: w2 claims | +300s | w1 claims | w2 fails, 1 attempts recorded | w0 claims
+Preemption aside:  attempts went 2 -> 1; trace: w2 claims | +300s | w1 claims | w2 fails, 1 attempts recorded | w0 claims | w0 fails, 2 attempts recorded | w1 fails, 1 attempts recorded
+Token checked:     500 runs passed
+```
+
+The fix in both packages is the one the examples show: a second try on every path, and a claim token checked on every write.
+
 ## Rules for a sound simulation
 
 - **Determinism.** Every choice comes from the seed: rule order, rule parameters, `Gen::draw()`. No `random_int()`, no wall clock, no `new DateTimeImmutable()` without an argument. Pass modes ("respect the lease", "tolerate a known finding") through the machine's constructor in the `RuleSequence::run()` factory — never as static flags.
 - **Decide what counts as a finding before the first run.** Behaviour the contract documents (at-least-once duplicates, rows a storage that is *down* cannot release) is not one.
 - **Run inside the assumption, then around it.** The webhooks pilot was clean while leases were respected and found both defects once a worker could overrun.
+- **Break the system on purpose.** A green simulation proves nothing until it has been red. Remove a guard — a token check, a retry — and count the runs until the machine notices. The outbox machine was green and missed three removed guards out of three.
+- **Record state inside a step too.** An invariant runs between steps. If one step lets a second worker finish and the first one then undoes its result, both happen before any invariant looks. Note the state in the callback that interrupts the step.
+- **Measure the sequence length.** With one removed guard the webhooks machine found nothing in 9 000 runs of 40 steps, and found it in 46–900 runs of 120 steps.
+- **Give `Drain` rounds in proportion to the queue.** A constant `maxRounds` reports a long queue as a stuck one.
 - **Keep the decorators per interface.** A typed decorator keeps static analysis honest; this package deliberately ships no reflection proxy.
 - PHP runs one thing at a time: steps interleave only where your rules split them. Database races (snapshot isolation, lock waits) stay the job of integration tests.
+
+## Compatibility policy
+
+From 1.0 on the package follows SemVer. What a minor release will not change:
+
+- every type marked `@api`: its public methods and properties, parameter names, defaults and documented exceptions. New constructor parameters go to the end and carry a default;
+- what a helper does for a given sequence of calls: a simulation that replays from a seed keeps replaying. No helper reads a clock, the environment or a random source.
+
+What a minor release may change: the wording of exception messages, new methods and optional parameters, new helpers, support for a newer PHP. Dropping a PHP version takes a major. The sequence behind a seed belongs to `rasuvaeff/property-testing-core` and follows its policy.
 
 ## Security
 
