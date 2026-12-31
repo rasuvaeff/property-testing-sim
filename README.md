@@ -162,6 +162,42 @@ $faults->disarm();                                      // for the fault-free dr
 
 A fault fires once and is gone: later calls succeed, like a deadlock or a serialization failure that a retry gets past. Without a factory the exception is an `InjectedFault` (`->operation`, `->mode`).
 
+### FaultSweep
+
+`Faults` fails the call you thought of. `FaultSweep` fails each of them in turn: it runs the scenario once without faults, then once per call that goes through `Faults::around()` and per `FaultMode`. It needs no rule machine, only a decorator and a scenario that checks its guarantees.
+
+```php
+$report = (new FaultSweep())->run(function (Faults $faults): void {
+    $store = new InMemoryStore(['currency' => 'USD']);
+    $settings = new CachedSettings($store, new FaultyCache($faults));
+
+    Assert::same($settings->read('currency'), 'USD');
+    $settings->write('currency', 'EUR');
+    Assert::same($store->get('currency'), 'EUR');
+});
+$report->cases;        // 6
+$report->operations;   // ['cache.get', 'cache.set', 'cache.delete']
+```
+
+Every case that breaks the scenario is collected, and one `SimulationViolation` groups them by what was thrown. An injected fault the scenario does not catch is a broken guarantee as well ([source](examples/fault_sweep.php)):
+
+```
+php examples/fault_sweep.php
+Bad key only: 6 of 6 fault cases broke the scenario
+- the injected cache.get failure was not caught [2, first: cache.get #0 (fail)]
+- the injected cache.set failure was not caught [2, first: cache.set #1 (fail)]
+- the injected cache.delete failure was not caught [2, first: cache.delete #2 (fail)]
+Any failure:  6 cases passed: cache.get, cache.set, cache.delete
+```
+
+- `depth: 2` also fails every later call after the first fault, the calls that fault caused included: a retry, an error handler. The number of runs grows with the square of the number of calls.
+- `failures: ['timeout' => fn(string $op, FaultMode $m) => new TimeoutException()]` chooses the exceptions. Give one the code does **not** name in a `catch`: a test that throws the expected exception proves only that this one is caught.
+- The scenario builds everything anew and makes the same calls up to the fault every time, otherwise the sweep throws a `LogicException`. It does not know which fault is coming; `$faults->fired()` tells which ones have happened, and `$faults->disarm()` ends them for a fault-free retry.
+- A failure without any fault is thrown as is: then the check is wrong, or the code is broken anyway.
+- **You choose what can fail.** A call that does not go through `Faults` is never failed. For an HTTP client that is `sendRequest()` *and* reading the body.
+
+What it found in packages with a green build is in [issue #10](https://github.com/rasuvaeff/property-testing-sim/issues/10).
+
 ### LeaseLedger
 
 The workers' side of a lease protocol: what each one believes it holds, oldest first. Keep it next to the real storage and compare.
@@ -256,7 +292,9 @@ $faults->disarm();
 | Class | Description |
 |---|---|
 | `SimClock` | PSR-20 virtual clock: `now()`, `seconds()`, `advance()`, `advanceBefore()` |
-| `Faults` | One-shot fault injection: `arm()`, `around()`, `isArmed()`, `fired()`, `disarm()` |
+| `Faults` | One-shot fault injection: `arm()`, `around()`, `isArmed()`, `fired()`, `disarm()`; by position: `armCall()`, `calls()`, `firedAt()` |
+| `FaultSweep` | Fails every call of a scenario in turn: `run()`; `failures`, `depth` |
+| `FaultSweepReport` | A clean sweep: `cases`, `operations` that were failed |
 | `FaultMode` | `Fail` (throw before the call) or `FailAfterWrite` (run it, then throw; a throwing call is propagated as is and not counted in `fired()`) |
 | `InjectedFault` | The default exception of an armed fault: `operation`, `mode` |
 | `LeaseLedger` | Leases each worker believes it holds: `grant()` (returns the earliest preempted lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |

@@ -7,7 +7,8 @@ Guidance for AI agents working on this package. Read before changing code.
 `rasuvaeff/property-testing-sim` holds the reusable parts of a deterministic
 simulation inside a property test: `SimClock` (PSR-20 virtual time),
 `Faults` + `FaultMode` + `InjectedFault` (one-shot fault injection for
-per-interface decorators), `InFlight` + `InFlightCall` + `Completion` (calls
+per-interface decorators), `FaultSweep` + `FaultSweepReport` (every call of a
+scenario failed in turn; `PlannedFault` is internal), `InFlight` + `InFlightCall` + `Completion` (calls
 held in flight in a Fiber), `RetryingClient` (the resending side of an
 at-least-once protocol), `LeaseLedger` + `Lease` (what each simulated worker
 believes it holds), `EffectLedger` (per-id external effects), `Trace` +
@@ -64,7 +65,12 @@ make release-check
 
 - **A fault is one-shot.** `Faults::around()` consumes the armed fault before
   throwing; a later call of the same operation succeeds. A persistent outage
-  is a different model and is left out on purpose (no pilot needed it).
+  is a different model and is left out on purpose (no pilot needed it, the
+  `FaultSweep` ones included: a one-shot fault or a pair found every defect).
+- **`FaultSweep` never tells the scenario which fault is coming.** A prototype
+  did, and a scenario that skipped a check for it made other calls than the
+  run without faults, so the wrong call failed. The check of the call prefix
+  is what catches this; do not relax it.
 - **`FaultMode::FailAfterWrite` runs the call first**, hands the result to
   `onLostReply`, then throws. Swapping the order turns "the write committed,
   the reply was lost" into a plain failure and hides every at-least-once bug.

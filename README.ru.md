@@ -162,6 +162,42 @@ $faults->disarm();                                      // для дренажа
 
 Сбой срабатывает один раз и исчезает: следующие вызовы проходят, как deadlock или ошибка сериализации, которую переживает повтор. Без фабрики исключение — `InjectedFault` (`->operation`, `->mode`).
 
+### FaultSweep
+
+`Faults` роняет вызов, о котором вы подумали. `FaultSweep` роняет каждый по очереди: выполняет сценарий один раз без сбоев, затем по разу на каждый вызов через `Faults::around()` и каждый `FaultMode`. Машина с правилами не нужна, только декоратор и сценарий, который проверяет свои гарантии.
+
+```php
+$report = (new FaultSweep())->run(function (Faults $faults): void {
+    $store = new InMemoryStore(['currency' => 'USD']);
+    $settings = new CachedSettings($store, new FaultyCache($faults));
+
+    Assert::same($settings->read('currency'), 'USD');
+    $settings->write('currency', 'EUR');
+    Assert::same($store->get('currency'), 'EUR');
+});
+$report->cases;        // 6
+$report->operations;   // ['cache.get', 'cache.set', 'cache.delete']
+```
+
+Все случаи, сломавшие сценарий, собираются, и один `SimulationViolation` группирует их по тому, что было брошено. Внесённый сбой, который сценарий не поймал, — тоже нарушенная гарантия ([код](examples/fault_sweep.php)):
+
+```
+php examples/fault_sweep.php
+Bad key only: 6 of 6 fault cases broke the scenario
+- the injected cache.get failure was not caught [2, first: cache.get #0 (fail)]
+- the injected cache.set failure was not caught [2, first: cache.set #1 (fail)]
+- the injected cache.delete failure was not caught [2, first: cache.delete #2 (fail)]
+Any failure:  6 cases passed: cache.get, cache.set, cache.delete
+```
+
+- `depth: 2` роняет ещё и каждый следующий вызов после первого сбоя, включая вызовы, которые этот сбой породил: повтор, обработчик ошибок. Число прогонов растёт как квадрат числа вызовов.
+- `failures: ['timeout' => fn(string $op, FaultMode $m) => new TimeoutException()]` задаёт исключения. Дайте то, которое код **не** называет в `catch`: тест, бросающий ожидаемое исключение, доказывает лишь, что ловится именно оно.
+- Сценарий строит всё заново и до сбоя каждый раз делает одни и те же вызовы, иначе перебор бросает `LogicException`. Какой сбой впереди, он не знает; `$faults->fired()` говорит, какие уже случились, а `$faults->disarm()` прекращает их для повтора без сбоев.
+- Падение без единого сбоя пробрасывается как есть: значит, неверна проверка или код сломан и так.
+- **Что может упасть, решаете вы.** Вызов в обход `Faults` не упадёт никогда. У HTTP-клиента это `sendRequest()` *и* чтение тела.
+
+Что перебор нашёл в пакетах с зелёной сборкой — в [issue #10](https://github.com/rasuvaeff/property-testing-sim/issues/10).
+
 ### LeaseLedger
 
 Сторона воркеров в протоколе lease: что каждый считает своим, от старого к новому. Держите рядом с настоящим хранилищем и сравнивайте.
@@ -256,7 +292,9 @@ $faults->disarm();
 | Класс | Описание |
 |---|---|
 | `SimClock` | Виртуальные часы PSR-20: `now()`, `seconds()`, `advance()`, `advanceBefore()` |
-| `Faults` | Разовые сбои: `arm()`, `around()`, `isArmed()`, `fired()`, `disarm()` |
+| `Faults` | Разовые сбои: `arm()`, `around()`, `isArmed()`, `fired()`, `disarm()`; по номеру вызова: `armCall()`, `calls()`, `firedAt()` |
+| `FaultSweep` | Роняет каждый вызов сценария по очереди: `run()`; `failures`, `depth` |
+| `FaultSweepReport` | Чистый перебор: `cases`, `operations` — что роняли |
 | `FaultMode` | `Fail` (бросить до вызова) или `FailAfterWrite` (выполнить, потом бросить; исключение самого вызова пробрасывается как есть и в `fired()` не попадает) |
 | `InjectedFault` | Исключение взведённого сбоя по умолчанию: `operation`, `mode` |
 | `LeaseLedger` | Lease, которые считает своими каждый воркер: `grant()` (возвращает самый ранний перехваченный lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |
