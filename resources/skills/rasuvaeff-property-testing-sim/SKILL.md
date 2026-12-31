@@ -44,10 +44,14 @@ your tests. Full API: `vendor/rasuvaeff/property-testing-sim/llms.txt`.
    `strict...`, `tolerate<KnownFinding>` to search past a filed issue. Never
    static flags or `getenv()` inside the machine.
 6. **Liveness after `Drain`**: disarm faults, move time past every backoff and
-   lease, step until settled.
-7. **Run long.** Sequences of 40–80 steps, 3 000–20 000 runs locally (a run
+   lease, step until settled. `maxRounds` grows with the queue length.
+7. **Run long.** Sequences of 80–120 steps, 3 000–20 000 runs locally (a run
    is milliseconds). Commit a smaller `runs` for CI. Rare findings took 5 000
    runs at length 40 and 169 at length 80.
+8. **Break it on purpose.** Remove a guard from the system (the token check, the
+   second try) and count the runs until the machine turns red. If it stays
+   green, look for a state that is undone inside one step: invariants run
+   between steps, so record it in the callback that interrupts the step.
 
 ## Interpreting results
 

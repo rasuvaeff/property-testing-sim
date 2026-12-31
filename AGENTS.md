@@ -64,7 +64,7 @@ make release-check
 
 - **A fault is one-shot.** `Faults::around()` consumes the armed fault before
   throwing; a later call of the same operation succeeds. A persistent outage
-  is a different model and is not in 0.x on purpose (no pilot needed it).
+  is a different model and is left out on purpose (no pilot needed it).
 - **`FaultMode::FailAfterWrite` runs the call first**, hands the result to
   `onLostReply`, then throws. Swapping the order turns "the write committed,
   the reply was lost" into a plain failure and hides every at-least-once bug.
@@ -87,12 +87,19 @@ make release-check
 - **`RetryingClient` ignores a reply nobody waits for.** A client that timed
   out never sees the late answer; counting it would hide every
   "acknowledged after the caller gave up" bug.
+- **No state journal, on purpose.** The outbox and webhooks machines each keep a
+  map of what they saw last, but with different rules: a row may be erased or
+  not, one status is final or several, a counter may drop or not. A shared
+  class would be an array with a callback. It can come in a minor release if a
+  third machine needs the same rules.
 - **No reflection proxy.** Decorators stay per interface in the consumer, so
   psalm keeps checking their signatures.
 - Code: `declare(strict_types=1)`, `final readonly class` for values,
   `final class` for the mutable helpers, `#[\Override]`, explicit types.
-- `examples/` is part of the public contract: keep scripts runnable and update
-  `examples/README.md` when example usage changes.
+- `examples/` is part of the public contract: `tests/ExamplesTest.php` runs
+  every script and compares the output with both READMEs. The two complete
+  simulations have a pinned seed: when core moves the sequence behind a seed,
+  copy the new output into the READMEs.
 - **CI steps live in [`rasuvaeff/ci`](https://github.com/rasuvaeff/ci).** The
   workflows here keep the jobs, their names and the PHP matrix, and call
   `rasuvaeff/ci/<action>@v1`. Fix a step there, not here. Job names are

@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+The public API is frozen from here on: see "Compatibility policy" in the README. Nothing in `src/` changed since 0.2.1, so an upgrade is a constraint change.
+
+- Added two complete simulations to `examples/`: the defects found in `yii3-outbox` and `yii3-webhooks`, each with the defective and the fixed variant under one machine. The test suite runs every example and compares its output with the README.
+- The rules for a sound simulation cover what later pilots taught: break the system on purpose, record state inside a step, measure the sequence length, size `Drain` by the queue.
+
 ## 0.2.1 — 2026-12-20
 
 - Fixed numeric ids: `LeaseLedger::grant()` no longer reports a holder such as `"7"` or `"0"` retaking its own key as a preemption, and `EffectLedger::duplicates()` returns numeric ids as the recorded strings (`"12345"`, not `12345`). `EffectLedger::all()` stays a map, so PHP still turns numeric keys into ints there (#5).

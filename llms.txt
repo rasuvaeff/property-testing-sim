@@ -20,7 +20,10 @@ effect ledgers, trace, drain.
 - Decorators around your interfaces live in your tests and route each call through `Faults::around()`.
 - A fault fires once. `FailAfterWrite` performs the call, passes the result to `onLostReply`, then throws. If the call throws, the fault is spent, that exception propagates and `fired()` does not list it; if `onLostReply` throws, the fault counts as fired.
 - A lease is valid while `now < expiresAt`.
-- Check liveness only after `Drain` (faults disarmed, time moved past every backoff and lease).
+- Check liveness only after `Drain` (faults disarmed, time moved past every backoff and lease). Derive `maxRounds` from the queue length.
+- Prove the machine: remove a guard from the system under test and check that the simulation turns red.
+- Invariants run between steps only; when a step interrupts another worker, record the state inside that callback too.
+- Complete runnable simulations: `examples/outbox_stranded_message.php`, `examples/webhook_lease_overrun.php` in the repository.
 
 ## API
 
