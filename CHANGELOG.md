@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.1.0 — 2026-12-31
+
+- Added `FaultSweep` with `FaultSweepReport`: runs a scenario with every call through `Faults` failing in turn, before and after its effect, and with `depth: 2` in pairs; what broke is grouped into one `SimulationViolation` (#10).
+- Added `Faults::armCall()`, `calls()` and `firedAt()`: a fault by the position of the call, and the log of calls. `SimulationViolation` takes an optional `$previous`.
+
 ## 1.0.0 — 2026-12-31
 
 The public API is frozen from here on: see "Compatibility policy" in the README. Nothing in `src/` changed since 0.2.1, so an upgrade is a constraint change.

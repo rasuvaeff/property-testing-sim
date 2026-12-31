@@ -28,7 +28,7 @@ effect ledgers, trace, drain.
 ## API
 
 ```php
-use Rasuvaeff\PropertyTesting\Sim\{Completion, Drain, EffectLedger, FaultMode, Faults, InFlight, InFlightCall, InjectedFault, Lease, LeaseLedger, RetryingClient, SimClock, SimulationViolation, Trace};
+use Rasuvaeff\PropertyTesting\Sim\{Completion, Drain, EffectLedger, FaultMode, Faults, FaultSweep, FaultSweepReport, InFlight, InFlightCall, InjectedFault, Lease, LeaseLedger, RetryingClient, SimClock, SimulationViolation, Trace};
 
 // SimClock implements Psr\Clock\ClockInterface
 $clock = new SimClock(startSeconds: 0);          // default 1_000_000_000; negative throws InvalidArgumentException
@@ -46,8 +46,20 @@ $faults->isArmed('save');
 $result = $faults->around('claim', fn(): array => $inner->claim(), onLostReply: function (array $claimed): void {});
 $faults->fired();                                 // list<string> of operations that failed, in order
 $faults->disarm();
+$faults->armCall(2, FaultMode::Fail);             // by position among all calls, from 0; goes before a fault armed by operation
+$faults->calls(); $faults->firedAt();             // list<string> of every call made; list<int> positions that failed
 // default exception: InjectedFault, public readonly string $operation, FaultMode $mode;
 // message "Injected save failure (fail)" / "(fail after write)"
+
+// FaultSweep: no machine; one run without faults, then one per call and FaultMode with that call failing
+$report = (new FaultSweep(
+    failures: ['timeout' => fn(string $operation, FaultMode $mode): Throwable => new RuntimeException('timeout')], // default InjectedFault
+    depth: 1,                                     // 2: also every later call after the first fault; runs grow quadratically
+))->run(function (Faults $faults): void { /* build everything anew, act, throw or assert when a guarantee is broken */ });
+$report->cases; $report->operations;              // int; list<string> that were failed
+// broken cases: one SimulationViolation grouped by message, getPrevious() is the first; an uncaught injected fault counts
+// LogicException: no call through around(), or other calls before the fault than in the run without it
+// what fails without faults is thrown as is; a dependency call outside Faults is never failed (an HTTP body read, too)
 
 // LeaseLedger: workers' view, oldest first per holder
 $leases = new LeaseLedger();

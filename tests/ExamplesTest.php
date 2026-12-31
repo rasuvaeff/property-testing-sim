@@ -57,7 +57,7 @@ final class ExamplesTest
     public static function shownProvider(): iterable
     {
         foreach (['README.md', 'README.ru.md'] as $readme) {
-            foreach (['outbox_stranded_message.php', 'webhook_lease_overrun.php'] as $example) {
+            foreach (['fault_sweep.php', 'outbox_stranded_message.php', 'webhook_lease_overrun.php'] as $example) {
                 yield $readme . ': ' . $example => [$readme, $example];
             }
         }

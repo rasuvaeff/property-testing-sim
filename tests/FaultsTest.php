@@ -210,6 +210,62 @@ final class FaultsTest
         Assert::same($faults->around('save', static fn(): int => 1), 1);
     }
 
+    public function aCallIsArmedByItsPosition(): void
+    {
+        $faults = new Faults();
+        $faults->armCall(1, FaultMode::FailAfterWrite);
+        $done = [];
+
+        foreach (['load', 'save', 'load'] as $operation) {
+            try {
+                $faults->around($operation, static function () use (&$done, $operation): void {
+                    $done[] = $operation;
+                });
+            } catch (InjectedFault $e) {
+                $done[] = $e->getMessage();
+            }
+        }
+
+        Assert::same($done, ['load', 'save', 'Injected save failure (fail after write)', 'load']);
+        Assert::same($faults->calls(), ['load', 'save', 'load']);
+        Assert::same($faults->fired(), ['save']);
+        Assert::same($faults->firedAt(), [1]);
+    }
+
+    public function aFaultByPositionGoesBeforeTheOneOfTheOperation(): void
+    {
+        $faults = new Faults();
+        $faults->arm('save');
+        $faults->armCall(0, throw: static fn(): \Throwable => new \LogicException('by position'));
+
+        try {
+            $faults->around('save', static fn(): null => null);
+            Assert::fail('expected the fault by position');
+        } catch (\LogicException $e) {
+            Assert::same($e->getMessage(), 'by position');
+        }
+
+        Assert::true($faults->isArmed('save'));
+        Assert::same($faults->firedAt(), [0]);
+    }
+
+    public function disarmClearsAFaultByPosition(): void
+    {
+        $faults = new Faults();
+        $faults->armCall(0);
+        $faults->disarm();
+
+        Assert::same($faults->around('save', static fn(): int => 1), 1);
+        Assert::same($faults->firedAt(), []);
+    }
+
+    public function refusesANegativePosition(): void
+    {
+        Expect::exception(\InvalidArgumentException::class)->withMessage('Position must not be negative, got -1');
+
+        (new Faults())->armCall(-1);
+    }
+
     public function refusesAnEmptyOperation(): void
     {
         Expect::exception(\InvalidArgumentException::class)->withMessage('Operation must not be empty');
