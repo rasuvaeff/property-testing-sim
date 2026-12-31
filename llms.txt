@@ -75,6 +75,7 @@ $done = $inFlight->start('k1', fn() => $sut->handle($req), now: $clock->seconds(
                                                   // Completion if it never paused, null if now in flight
 $done = $inFlight->finish($n);                    // ?Completion: n-th call (modulo) resumes; null if it paused again
 $done->value; $done->error; $done->failed(); $done->call->awaited;
+                                                  // InFlightCall: key, label, owner, startedAt, awaited; abandoned() returns a copy nobody waits for
 $inFlight->timeOut($n, now: $t, after: 10);       // ?InFlightCall: caller stops waiting (n-th awaited), worker goes on
 $inFlight->crash($n);                             // InFlightCall dropped, never finishes, runs no finally; LogicException if empty
                                                   // selectors are taken modulo the count, negatives from the end

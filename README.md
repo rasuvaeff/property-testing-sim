@@ -263,7 +263,7 @@ $faults->disarm();
 | `Lease` | `key`, `holder`, `grantedAt`, `expiresAt`, `isValidAt()` |
 | `EffectLedger` | Per-id effect counter: `record()`, `count()`, `duplicates()`, `missing()`, `all()` |
 | `InFlight` | Calls held in flight in a Fiber: `pause()`, `start()`, `finish()`, `timeOut()`, `crash()`, `crashOwner()`, `awaits()`, `hasAwaited()`, `calls()`, `deadlines()`, `count()`, `isEmpty()` |
-| `InFlightCall` | `key`, `label`, `owner`, `startedAt`, `awaited` |
+| `InFlightCall` | `key`, `label`, `owner`, `startedAt`, `awaited`, `abandoned()` (a copy nobody waits for) |
 | `Completion` | How a call ended: `call`, `value`, `error`, `failed()` |
 | `RetryingClient` | Resends under one key until a final answer: `wants()`, `receive()`, `isAnswered()`, `answers()`, `unanswered()` |
 | `Trace` | Ordered steps; `Countable`, `Stringable` |
@@ -310,10 +310,10 @@ The fix in both packages is the one the examples show: a second try on every pat
 
 From 1.0 on the package follows SemVer. What a minor release will not change:
 
-- the classes, methods, parameter names and defaults in the table above, and the exceptions they document;
+- every type marked `@api`: its public methods and properties, parameter names, defaults and documented exceptions. New constructor parameters go to the end and carry a default;
 - what a helper does for a given sequence of calls: a simulation that replays from a seed keeps replaying. No helper reads a clock, the environment or a random source.
 
-What a minor release may change: the wording of exception messages, new methods and optional parameters, new helpers. The sequence behind a seed belongs to `rasuvaeff/property-testing-core` and follows its policy.
+What a minor release may change: the wording of exception messages, new methods and optional parameters, new helpers, support for a newer PHP. Dropping a PHP version takes a major. The sequence behind a seed belongs to `rasuvaeff/property-testing-core` and follows its policy.
 
 ## Security
 
