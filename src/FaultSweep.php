@@ -26,9 +26,11 @@ use LogicException;
 final readonly class FaultSweep
 {
     /**
-     * @param array<non-empty-string, Closure(string, FaultMode): \Throwable> $failures exceptions to fail with, by the
-     *                                                                                  name a violation shows; empty
-     *                                                                                  throws {@see InjectedFault}
+     * @param array<non-empty-string, Closure(string, FaultMode): (\Throwable|ErrorReply)> $failures what to fail with, by the
+     *                                                                                  name a violation shows: an exception, or
+     *                                                                                  an {@see ErrorReply} for a call that
+     *                                                                                  returns its errors; empty throws
+     *                                                                                  {@see InjectedFault}
      * @param int $depth faults in one run: with 2 every later call is failed after the first fault as well, and the
      *                   number of runs grows with the square of the number of calls
      */

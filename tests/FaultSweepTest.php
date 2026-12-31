@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\PropertyTesting\Sim\Tests;
 
+use Rasuvaeff\PropertyTesting\Sim\ErrorReply;
 use Rasuvaeff\PropertyTesting\Sim\FaultMode;
 use Rasuvaeff\PropertyTesting\Sim\Faults;
 use Rasuvaeff\PropertyTesting\Sim\FaultSweep;
@@ -51,6 +52,38 @@ final class FaultSweepTest
         ]);
         Assert::same($report->cases, 6);
         Assert::same($report->operations, ['load', 'save']);
+    }
+
+    /**
+     * Code that expects an exception takes a returned error for an answer.
+     */
+    public function aReturnedErrorBreaksCodeThatOnlyCatches(): void
+    {
+        $sweep = new FaultSweep(failures: [
+            'thrown' => static fn(): \RuntimeException => new \RuntimeException('down'),
+            'returned' => static fn(): ErrorReply => new ErrorReply(value: false),
+        ]);
+
+        try {
+            $sweep->run(static function (Faults $faults): void {
+                $stored = false;
+
+                try {
+                    $faults->around('store', static function () use (&$stored): bool {
+                        return $stored = true;
+                    });
+                } catch (\RuntimeException) {
+                    return;
+                }
+
+                if (!$stored) {
+                    throw new SimulationViolation('reported as stored');
+                }
+            });
+            Assert::fail('expected a violation');
+        } catch (SimulationViolation $violation) {
+            Assert::same($violation->getMessage(), "1 of 4 fault cases broke the scenario\n- reported as stored [1, first: store #0 (fail, returned)]");
+        }
     }
 
     public function depthTwoAlsoFailsEveryLaterCall(): void

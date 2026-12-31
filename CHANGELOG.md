@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.2.0 — 2026-12-31
+
+- Added `ErrorReply`: a fault factory of `Faults` and `FaultSweep` may return it, and the call then returns the given value instead of throwing. For clients that report errors by returning them, such as Predis with `exceptions => false`, phpredis and APCu (#12).
+
 ## 1.1.0 — 2026-12-31
 
 - Added `FaultSweep` with `FaultSweepReport`: runs a scenario with every call through `Faults` failing in turn, before and after its effect, and with `depth: 2` in pairs; what broke is grouped into one `SimulationViolation` (#10).

@@ -28,7 +28,7 @@ effect ledgers, trace, drain.
 ## API
 
 ```php
-use Rasuvaeff\PropertyTesting\Sim\{Completion, Drain, EffectLedger, FaultMode, Faults, FaultSweep, FaultSweepReport, InFlight, InFlightCall, InjectedFault, Lease, LeaseLedger, RetryingClient, SimClock, SimulationViolation, Trace};
+use Rasuvaeff\PropertyTesting\Sim\{Completion, Drain, EffectLedger, ErrorReply, FaultMode, Faults, FaultSweep, FaultSweepReport, InFlight, InFlightCall, InjectedFault, Lease, LeaseLedger, RetryingClient, SimClock, SimulationViolation, Trace};
 
 // SimClock implements Psr\Clock\ClockInterface
 $clock = new SimClock(startSeconds: 0);          // default 1_000_000_000; negative throws InvalidArgumentException
@@ -48,6 +48,7 @@ $faults->fired();                                 // list<string> of operations 
 $faults->disarm();
 $faults->armCall(2, FaultMode::Fail);             // by position among all calls, from 0; goes before a fault armed by operation
 $faults->calls(); $faults->firedAt();             // list<string> of every call made; list<int> positions that failed
+// a factory may give new ErrorReply($value): around() returns $value instead of throwing (apcu_store() → false, Predis\Response\Error); same in FaultSweep failures
 // default exception: InjectedFault, public readonly string $operation, FaultMode $mode;
 // message "Injected save failure (fail)" / "(fail after write)"
 

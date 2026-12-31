@@ -156,6 +156,7 @@ final class FaultyStorage implements StorageInterface
 $faults->arm('save');                                   // the next save() throws before writing
 $faults->arm('save', FaultMode::FailAfterWrite);        // the next save() writes, then throws
 $faults->arm('save', throw: fn(string $op, FaultMode $m) => new DeadlockException());
+$faults->arm('save', throw: fn(string $op, FaultMode $m) => new ErrorReply(false)); // save() returns false
 $faults->fired();                                       // ['save', ...] in order
 $faults->disarm();                                      // for the fault-free drain
 ```
@@ -192,6 +193,7 @@ Any failure:  6 cases passed: cache.get, cache.set, cache.delete
 
 - `depth: 2` also fails every later call after the first fault, the calls that fault caused included: a retry, an error handler. The number of runs grows with the square of the number of calls.
 - `failures: ['timeout' => fn(string $op, FaultMode $m) => new TimeoutException()]` chooses the exceptions. Give one the code does **not** name in a `catch`: a test that throws the expected exception proves only that this one is caught.
+- `failures: ['returned' => fn(string $op, FaultMode $m) => new ErrorReply(false)]` makes the call **return** the error. Use it for a client that does not throw: `apcu_store()` and phpredis return `false`, Predis with `exceptions => false` returns a `Predis\Response\Error`. Code that only catches exceptions takes such a value for an answer. The value must fit the return type of the decorated method; a factory can choose it by `$op`.
 - The scenario builds everything anew and makes the same calls up to the fault every time, otherwise the sweep throws a `LogicException`. It does not know which fault is coming; `$faults->fired()` tells which ones have happened, and `$faults->disarm()` ends them for a fault-free retry.
 - A failure without any fault is thrown as is: then the check is wrong, or the code is broken anyway.
 - **You choose what can fail.** A call that does not go through `Faults` is never failed. For an HTTP client that is `sendRequest()` *and* reading the body.
@@ -296,6 +298,7 @@ $faults->disarm();
 | `FaultSweep` | Fails every call of a scenario in turn: `run()`; `failures`, `depth` |
 | `FaultSweepReport` | A clean sweep: `cases`, `operations` that were failed |
 | `FaultMode` | `Fail` (throw before the call) or `FailAfterWrite` (run it, then throw; a throwing call is propagated as is and not counted in `fired()`) |
+| `ErrorReply` | Returned by a fault factory: the call returns `value` instead of throwing |
 | `InjectedFault` | The default exception of an armed fault: `operation`, `mode` |
 | `LeaseLedger` | Leases each worker believes it holds: `grant()` (returns the earliest preempted lease), `take()`, `forget()`, `heldBy()`, `deadlines()`, `isEmpty()` |
 | `Lease` | `key`, `holder`, `grantedAt`, `expiresAt`, `isValidAt()` |
